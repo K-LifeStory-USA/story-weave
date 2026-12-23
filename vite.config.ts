@@ -21,5 +21,6 @@ export default defineConfig({
   base: './',
   plugins: [devMs()],
   esbuild: { jsxFactory: 'h', jsxFragment: 'Fragment' },
+  build: { assetsInlineLimit: 0, chunkSizeWarningLimit: 2000 },   // 글꼴을 data:로 넣지 않는다(CSP)
   server: { port: 5173, strictPort: true },
 })

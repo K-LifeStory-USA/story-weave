@@ -5,6 +5,44 @@ import { api, MsData, MsInfo } from './api'
 import { Ann, Decision, STAGES, buildAnns, decided, outline } from './model'
 import { createEditor, setAnns, annPositions, jumpTo, jumpToLine } from './editor'
 import './styles.css'
+import '@fontsource/noto-serif-kr/400.css'
+import '@fontsource/noto-serif-kr/700.css'
+import '@fontsource/gowun-batang/400.css'
+import '@fontsource/gowun-batang/700.css'
+import '@fontsource/nanum-myeongjo/400.css'
+import '@fontsource/nanum-myeongjo/700.css'
+import '@fontsource/noto-sans-kr/400.css'
+import '@fontsource/noto-sans-kr/700.css'
+
+/* ---------- 글꼴·글자 크기 (이 컴퓨터에 기억) ---------- */
+const FONTS: [string, string, string][] = [
+  ['noto-serif', '본명조', "'Noto Serif KR', serif"],
+  ['gowun', '고운바탕', "'Gowun Batang', serif"],
+  ['nanum', '나눔명조', "'Nanum Myeongjo', serif"],
+  ['noto-sans', '본고딕', "'Noto Sans KR', sans-serif"],
+  ['system', 'Mac 기본 명조', "'AppleMyungjo', 'Apple SD Gothic Neo', serif"],
+]
+const SIZES: [number, string][] = [[15, '작게'], [17, '보통'], [19, '크게'], [22, '아주 크게']]
+type Look = { font: string; size: number }
+const loadLook = (): Look => { try { return { font: 'noto-serif', size: 17, ...JSON.parse(localStorage.getItem('sw-look') || '{}') } } catch { return { font: 'noto-serif', size: 17 } } }
+function applyLook(l: Look) {
+  const f = FONTS.find(x => x[0] === l.font) || FONTS[0]
+  document.documentElement.style.setProperty('--text', f[2]); document.documentElement.style.setProperty('--fs', l.size + 'px')
+  try { localStorage.setItem('sw-look', JSON.stringify(l)) } catch { /* 무시 */ }
+}
+applyLook(loadLook())
+function LookMenu({ onChange }: { onChange: () => void }) {
+  const [open, setOpen] = useState(false); const [l, setL] = useState(loadLook())
+  const set = (n: Look) => { setL(n); applyLook(n); (document as any).fonts?.ready.then(onChange); onChange() }
+  return <div class="look">
+    <button class="btn sm" aria-expanded={open} onClick={() => setOpen(!open)} title="글꼴과 글자 크기">가 글꼴</button>
+    {open && <div class="pop" role="dialog" aria-label="글꼴과 글자 크기">
+      <b>글꼴</b>{FONTS.map(f => <button class={'opt' + (l.font === f[0] ? ' on' : '')} style={{ fontFamily: f[2] }} onClick={() => set({ ...l, font: f[0] })}>{f[1]} <span>대한민국 경제항로 123</span></button>)}
+      <b>글자 크기</b><div class="row">{SIZES.map(s => <button class={'btn sm' + (l.size === s[0] ? ' pri' : '')} onClick={() => set({ ...l, size: s[0] })}>{s[1]}</button>)}</div>
+      <button class="btn sm" onClick={() => setOpen(false)}>닫기</button>
+    </div>}
+  </div>
+}
 
 /* ---------- 첫 화면: 원고 목록 ---------- */
 function Home({ onOpen }: { onOpen: (dir: string) => void }) {
@@ -125,6 +163,7 @@ function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
       <div class="prog"><span>꼭 고르실 것 {needDone} / {need.length}</span><div class="bar"><i style={{ width: (need.length ? needDone / need.length * 100 : 0) + '%' }} /></div></div>
       <span class="grow" />
       <span class={'save ' + saved}>{saved === 'ok' ? '저장됨' : saved === 'saving' ? '저장 중…' : '고치는 중'}</span>
+      <LookMenu onChange={() => view.current?.requestMeasure()} />
       {editor && <button class="btn sm" onClick={run} title="편집자용: 스킬 실행기 점검">상태 점검</button>}
     </header>
     <div class="next" key="next">
