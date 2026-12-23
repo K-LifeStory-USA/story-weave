@@ -6,9 +6,10 @@ export type Help = { id: string; from: string; at: string; message: string; wher
 export type Collab = { holder: 'author' | 'editor'; name: string; since: string; help: Help[] }
 export type SyncState = 'ok' | 'ahead' | 'local' | 'offline' | 'conflict' | 'busy'
 export type MsInfo = { helpOpen?: number; dir: string; title: string; author: string; round: string; missing?: boolean; sandbox?: boolean; locked?: boolean }
-export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision>; submitted?: { at: string } | null; sandbox?: boolean; me?: Me; collab?: Collab }
+export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision>; submitted?: { at: string } | null; final?: { at: string; summary?: string; marks?: number } | null; sandbox?: boolean; me?: Me; collab?: Collab }
 export type Hunk = { before: string[]; after: string[] }
-export type Draft = { summary: string; next: string; hunks: Hunk[]; total: number; files: string }
+export type Trouble = { kind: string; text: string; needHelp: boolean; detail: string; log?: string }
+export type Draft = { kind?: 'next' | 'final'; marks?: number; summary: string; next: string; hunks: Hunk[]; total: number; files: string }
 export type NextStatus = { state: 'none' | 'running' | 'pending'; draft?: Draft }
 export type NextEvent = { step?: string; line?: string }
 export type Api = {
@@ -33,7 +34,9 @@ export type Api = {
   pdfSizes(): Promise<{ id: string; label: string }[]>
   exportPdf(dir: string, opts: { size: string; font: string; marks: boolean }): Promise<string>
   nextStatus(dir: string): Promise<NextStatus>
-  nextStart(dir: string, on: (e: NextEvent) => void): Promise<{ ok: boolean; error?: string }>
+  nextStart(dir: string, kind: 'next' | 'final', on: (e: NextEvent) => void): Promise<{ ok: boolean; error?: string; trouble?: Trouble }>
+  reopen(dir: string): Promise<string>
+  exportDocx(dir: string): Promise<{ path: string; error?: string; detail?: string }>
   nextStop(dir: string): Promise<void>
   nextAccept(dir: string): Promise<string>
   nextDiscard(dir: string): Promise<string>
@@ -61,7 +64,8 @@ const electronApi: Api = {
   pdfSizes: () => sw.invoke('pdfSizes'),
   exportPdf: (dir, o) => sw.invoke('exportPdf', dir, o),
   nextStatus: dir => sw.invoke('nextStatus', dir),
-  nextStart: async (dir, on) => { const off = sw.on('nextLog', on); try { return await sw.invoke('nextStart', dir) } finally { off() } },
+  nextStart: async (dir, kind, on) => { const off = sw.on('nextLog', on); try { return await sw.invoke('nextStart', dir, kind) } finally { off() } },
+  reopen: dir => sw.invoke('reopen', dir), exportDocx: dir => sw.invoke('exportDocx', dir),
   nextStop: dir => sw.invoke('nextStop', dir),
   nextAccept: dir => sw.invoke('nextAccept', dir),
   nextDiscard: dir => sw.invoke('nextDiscard', dir),
@@ -92,7 +96,7 @@ const webApi: Api = {
   pdfSizes: async () => [], exportPdf: async () => '',
   nextStatus: async () => ({ state: 'none' }),
   nextStart: async () => ({ ok: false, error: '앱에서만 실행됩니다.' }),
-  nextStop: async () => {}, nextAccept: async () => '', nextDiscard: async () => '',
+  nextStop: async () => {}, nextAccept: async () => '', nextDiscard: async () => '', reopen: async () => '', exportDocx: async () => ({ path: '' }),
 }
 
 export const api: Api = sw ? electronApi : webApi

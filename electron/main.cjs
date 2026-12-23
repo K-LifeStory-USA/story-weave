@@ -58,7 +58,7 @@ const H = {
     const dec = readJson(path.join(dir, 'portal', 'rounds', roundId, 'decisions.local.json'), [])
     return { dir, title: m.title || path.basename(dir), author: m.author || '', sandbox: !!m.sandbox, me: me(), collab: sync.collab(dir), text: fs.readFileSync(path.join(dir, 'manuscript.md'), 'utf8'), round, roundId,
              decisions: Object.fromEntries((Array.isArray(dec) ? dec : []).map(d => [d.item, d])),
-             submitted: readJson(path.join(dir, 'portal', 'rounds', roundId, 'submitted.json')) }
+             submitted: readJson(path.join(dir, 'portal', 'rounds', roundId, 'submitted.json')), final: readJson(path.join(dir, 'portal', 'final.json')) }
   },
   saveText(dir, text) { guard(dir); const p = path.join(dir, 'manuscript.md'); fs.writeFileSync(p + '.tmp', text); fs.renameSync(p + '.tmp', p) },
   saveDecisions(dir, roundId, map) {
@@ -120,7 +120,20 @@ const H = {
     return r.filePath
   },
   nextStatus: dir => next.status(guard(dir)),
-  nextStart: (dir, e) => next.start(guard(dir), ev => e.sender.send('sw:nextLog', ev)),
+  nextStart: (dir, kind, e) => next.start(guard(dir), ev => e.sender.send('sw:nextLog', ev), kind === 'final' ? 'final' : 'next'),
+  // 마무리를 풀고 다시 검토(편집자용)
+  async reopen(dir) { guard(dir); fs.rmSync(path.join(dir, 'portal', 'final.json'), { force: true }); await git(dir, ['add', '-A', 'portal/final.json']); return H.commit(dir, 'sw-final: 마무리 풀고 다시 검토') },
+  async exportDocx(dir) {
+    guard(dir)
+    const m = readJson(path.join(dir, 'manifest.json'), {}), name = `${m.title || path.basename(dir)} - 최종 원고.docx`.replace(/[\\/:*?"<>|]/g, '_')
+    const r = process.env.SW_DOCX_OUT ? { filePath: process.env.SW_DOCX_OUT } : await dialog.showSaveDialog({ title: 'Word로 저장', defaultPath: path.join(pdf.docsDir(), name), filters: [{ name: 'Word', extensions: ['docx'] }] })
+    if (r.canceled || !r.filePath) return { path: '' }
+    const env = { ...process.env, PATH: [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin'].join(':') }
+    const x = await new Promise(res => execFile('python3', [path.join(pluginPath(), 'scripts', 'export_docx.py'), dir, r.filePath, '--final'], { env, maxBuffer: 1 << 24 }, (e, o, err) => res({ ok: !e, err: String(err || (e && e.message) || '') })))
+    if (!x.ok) return { path: '', error: /pandoc/i.test(x.err) ? 'Word 파일을 만드는 도구(pandoc)가 이 컴퓨터에 없습니다. 편집자에게 알려 주세요. PDF로는 지금 저장하실 수 있습니다.' : 'Word 파일을 만들지 못했습니다. 편집자에게 알려 주세요.', detail: x.err.slice(-800) }
+    if (!process.env.SW_DOCX_OUT) shell.showItemInFolder(r.filePath)
+    return { path: r.filePath }
+  },
   nextStop: dir => next.stop(guard(dir)),
   nextAccept: async dir => { const e = await next.accept(guard(dir)); if (!e) await sync.push(dir); return e },
   nextDiscard: dir => next.discard(guard(dir)),

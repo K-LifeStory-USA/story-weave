@@ -1,7 +1,7 @@
 import { h, render, Fragment } from 'preact'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'preact/hooks'
 import type { EditorView } from '@codemirror/view'
-import { api, MsData, MsInfo, Draft, Hunk, Me, Collab, SyncState, Help } from './api'
+import { api, MsData, MsInfo, Draft, Hunk, Me, Collab, SyncState, Help, Trouble } from './api'
 import { Ann, Decision, STAGES, buildAnns, decided, outline, locate } from './model'
 import { createEditor, setAnns, annPositions, jumpTo, jumpToLine, setReadOnly } from './editor'
 import './styles.css'
@@ -132,11 +132,11 @@ function DiffPair({ hunk }: { hunk: Hunk }) {
   if (!b) return <div class="dpair"><span class="dl del">뺌</span><p class="dp bf2">{a.length > 600 ? a.slice(0, 600) + '…' : a}</p></div>
   return <div class="dpair"><span class="dl">고침</span>{cut(a, 'bf2')}{cut(b, 'af2')}</div>
 }
-function Working({ steps, lines, onStop }: { steps: string[]; lines: string[]; onStop: () => void }) {
+function Working({ final, steps, lines, onStop }: { final: boolean; steps: string[]; lines: string[]; onStop: () => void }) {
   const [more, setMore] = useState(false)
   return <div class="sheet" key="working" role="dialog" aria-label="다음 편집본 만드는 중"><div class="sheetin">
-    <h2>다음 편집본을 만들고 있습니다</h2>
-    <p class="mute">고르신 내용대로 원고를 고치고 다음에 확인하실 항목을 준비합니다. 몇 분에서 십여 분 걸릴 수 있습니다. 이 창을 열어 두세요.</p>
+    <h2>{final ? '원고를 마무리하고 있습니다' : '다음 편집본을 만들고 있습니다'}</h2>
+    <p class="mute">{final ? '편집하면서 새로 쓴 글을 마지막으로 다시 읽고, 원고 속 편집 표시를 지웁니다.' : '고르신 내용대로 원고를 고치고 다음에 확인하실 항목을 준비합니다.'} 몇 분에서 십여 분 걸릴 수 있습니다. 이 창을 열어 두세요.</p>
     <ol class="steps">{steps.map((s, i) => <li class={i === steps.length - 1 ? 'cur' : 'done'}>{s}{i === steps.length - 1 ? '…' : ''}</li>)}</ol>
     <div class="row"><button class="btn sm" onClick={() => setMore(!more)}>{more ? '자세한 기록 숨기기' : '자세한 기록 보기'}</button><span class="grow" /><button class="btn sm no" onClick={onStop}>멈추기</button></div>
     {more && <pre class="detail">{lines.join('\n')}</pre>}
@@ -145,16 +145,17 @@ function Working({ steps, lines, onStop }: { steps: string[]; lines: string[]; o
 function Review({ d, busy, onAccept, onDiscard }: { d: Draft; busy: boolean; onAccept: () => void; onDiscard: () => void }) {
   const [sure, setSure] = useState(false)
   return <div class="sheet" key="review" role="dialog" aria-label="새 편집본 확인"><div class="sheetin wide">
-    <h2>새 편집본이 준비됐습니다</h2>
+    <h2>{d.kind === 'final' ? '마무리할 원고가 준비됐습니다' : '새 편집본이 준비됐습니다'}</h2>
     {d.summary && <div class="sum">{d.summary}</div>}
     <b class="sec">원고에서 바뀐 곳 {d.total}곳</b>
-    {!d.total && <p class="mute">원고 본문은 바뀌지 않았습니다. 다음에 확인하실 항목만 새로 준비했습니다.</p>}
+    {!d.total && <p class="mute">{d.kind === 'final' ? '마지막 점검에서 고친 곳은 없습니다.' : '원고 본문은 바뀌지 않았습니다. 다음에 확인하실 항목만 새로 준비했습니다.'}</p>}
+    {d.kind === 'final' && <p class="mute">편집 표시(편집 초안·옮겨 옴) {d.marks || 0}곳은 글은 그대로 두고 표시만 지웁니다.</p>}
     <div class="dlist">{d.hunks.map(x => <DiffPair hunk={x} />)}{d.total > d.hunks.length && <p class="mute">… 외 {d.total - d.hunks.length}곳</p>}</div>
     <div class="row foot">
-      <span class="mute sm grow">받아들이면 이 편집본으로 다음 검토가 시작됩니다. 버리면 원고는 지금 그대로 남습니다.</span>
+      <span class="mute sm grow">{d.kind === 'final' ? '받아들이면 검토가 끝나고 최종 원고가 됩니다. 버리면 원고는 지금 그대로 남습니다.' : '받아들이면 이 편집본으로 다음 검토가 시작됩니다. 버리면 원고는 지금 그대로 남습니다.'}</span>
       {sure ? <Fragment><span class="warn">정말 버릴까요?</span><button class="btn sm" disabled={busy} onClick={() => setSure(false)}>아니요</button><button class="btn sm no on" disabled={busy} onClick={onDiscard}>버리기</button></Fragment>
         : <button class="btn" disabled={busy} onClick={() => setSure(true)}>버리고 원래대로</button>}
-      <button class="btn pri" disabled={busy} onClick={onAccept}>이 편집본으로 진행</button>
+      <button class="btn pri" disabled={busy} onClick={onAccept}>{d.kind === 'final' ? '이 원고로 마무리' : '이 편집본으로 진행'}</button>
     </div>
   </div></div>
 }
@@ -222,7 +223,10 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
   const answers = collab.help.filter(h => h.status === 'answered' && h.from === me.name && !ackd.includes(h.id))
   const ack = (id: string) => { const n = [...ackd, id]; setAckd(n); try { localStorage.setItem('sw-help-ack', JSON.stringify(n)) } catch { /* 무시 */ } }
   const hist = useRef<any>(null)
-  const [work, setWork] = useState<{ steps: string[]; lines: string[] } | null>(null)
+  const [work, setWork] = useState<{ final: boolean; steps: string[]; lines: string[] } | null>(null)
+  const [trouble, setTrouble] = useState<Trouble | null>(null)
+  const fin = data.final || null
+  const [sureFin, setSureFin] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => { api.nextStatus(data.dir).then(s => { if (s.state === 'pending' && s.draft) setDraft(s.draft) }).catch(() => {}) }, [data])
@@ -281,15 +285,16 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
   const back = async () => { clearTimeout(timer.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text); await record(); onBack() }
   const left = need.length - needDone
   const [sureNext, setSureNext] = useState(false)
-  const makeNext = async () => {
-    if (!data.sandbox && !sureNext) { setSureNext(true); return }
-    setSureNext(false)
+  const makeNext = async (kind: 'next' | 'final' = 'next') => {
+    if (kind === 'final' && !sureFin) { setSureFin(true); setSureNext(false); return }
+    if (kind === 'next' && !data.sandbox && !sureNext) { setSureNext(true); setSureFin(false); return }
+    setSureNext(false); setSureFin(false); setTrouble(null)
     clearTimeout(timer.current); clearTimeout(hist.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text)
-    setWork({ steps: ['준비하는 중'], lines: [] })
+    setWork({ final: kind === 'final', steps: ['준비하는 중'], lines: [] })
     try {
-      const r = await api.nextStart(data.dir, e => setWork(w => w && ({ steps: e.step && w.steps[w.steps.length - 1] !== e.step ? [...w.steps, e.step] : w.steps, lines: e.line ? [...w.lines, e.line].slice(-400) : w.lines })))
+      const r = await api.nextStart(data.dir, kind, e => setWork(w => w && ({ final: w.final, steps: e.step && w.steps[w.steps.length - 1] !== e.step ? [...w.steps, e.step] : w.steps, lines: e.line ? [...w.lines, e.line].slice(-400) : w.lines })))
       setWork(null)
-      if (!r.ok) { setMsg(r.error || '만들지 못했습니다.'); return }
+      if (!r.ok) { if (r.trouble && r.trouble.kind !== 'stopped') setTrouble(r.trouble); else setMsg(r.trouble?.text || r.error || '만들지 못했습니다.'); return }
       const s = await api.nextStatus(data.dir); if (s.draft) setDraft(s.draft)
     } catch (e: any) {
       setWork(null)
@@ -324,7 +329,14 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
     {canEdit && me.role === 'editor' && <div class="next lock" key="lock2"><span><b>편집자가 이어받아 작업 중입니다.</b> 저자는 읽기만 할 수 있습니다.</span><span class="grow" /><button class="btn sm pri" onClick={async () => { await record(); act(api.give(data.dir)) }}>저자에게 돌려주기</button></div>}
     {me.role === 'editor' && openHelp.map(q => <HelpRow key={q.id} req={q} onJump={() => { const x = heads.find(y => y.text === q.where); if (x && view.current) jumpToLine(view.current, x.line) }} onReply={m => act(api.reply(data.dir, q.id, m))} />)}
     {answers.map(q => <div class="next ans" key={'a' + q.id}><span><b>{q.replyBy || '편집자'}의 답변:</b> {q.reply}<br /><span class="mute sm">내 질문: {q.message}</span></span><span class="grow" /><button class="btn sm" onClick={() => ack(q.id)}>확인</button></div>)}
-    <div class="next" key="next" hidden={!canEdit}>
+    {trouble && <div class="next trb" key="trb" role="alert"><span><b>잠시 막혔습니다.</b> {trouble.text}</span><span class="grow" />
+      {me.role === 'author' && api.electron && <button class="btn sm pri" onClick={async () => { await act(api.help(data.dir, '[앱에서 막힘] ' + trouble.text + '\n\n— 기술 정보(편집자용) —\n' + trouble.detail + (trouble.log ? '\n' + trouble.log : ''), heads[curHead]?.text || '')); setTrouble(null); setMsg('편집자에게 알렸습니다. 답이 오면 이 화면 위에 나타납니다.'); setTimeout(() => setMsg(''), 8000) }}>편집자에게 알리기</button>}
+      <button class="btn sm" onClick={() => setTrouble(null)}>닫기</button></div>}
+    {fin && <div class="next fin" key="fin"><span class="ok">✓</span><span><b>{new Date(fin.at).toLocaleDateString('ko-KR')}에 원고를 마무리했습니다.</b> 최종 원고를 파일로 저장하실 수 있습니다. 원고는 여기서 계속 고치셔도 됩니다.{fin.summary ? <Fragment><br /><span class="mute sm">{fin.summary}</span></Fragment> : null}</span><span class="grow" />
+      <button class="btn sm pri" onClick={async () => { const r = await api.exportDocx(data.dir); if (r.error) setTrouble({ kind: 'docx', text: r.error, needHelp: true, detail: r.detail || '' }); else if (r.path) { setMsg('저장했습니다: ' + r.path); setTimeout(() => setMsg(''), 8000) } }}>Word로 저장</button>
+      <span class="mute sm">PDF는 위의 "PDF로 저장"</span>
+      {me.role === 'editor' && canEdit && <button class="btn sm" onClick={async () => { const e = await api.reopen(data.dir); if (e) setMsg(e); else onReload() }}>다시 검토 열기</button>}</div>}
+    <div class="next" key="next" hidden={!canEdit || !!fin}>
       {submitted ? <Fragment><span class="ok">✓</span><span><b>{new Date(submitted.at).toLocaleDateString('ko-KR')}에 검토를 마치셨습니다.</b> 더 고치거나 고르셔도 됩니다. 준비되시면 "다음 편집본 만들기"를 눌러 주세요.</span></Fragment>
         : left > 0 ? <span><b>지금 하실 일:</b> 오른쪽의 "꼭 확인" 항목 {left}건을 골라 주세요. 원고는 어디든 눌러서 바로 고치실 수 있습니다.</span>
         : <span><b>꼭 고르실 것을 모두 고르셨습니다.</b> 더 보실 것이 없으면 "검토 마치기"를 눌러 주세요.</span>}
@@ -333,7 +345,10 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
       {ask && <button class="btn sm" onClick={() => setAsk(false)}>계속 검토</button>}
       {sureNext && <span class="warn">「{data.title}」의 다음 편집본을 만들까요?</span>}
       {sureNext && <button class="btn sm" onClick={() => setSureNext(false)}>아니요</button>}
-      {submitted && api.electron && !ask && <button class="btn sm pri" onClick={makeNext} title="고르신 내용대로 원고를 고치고 다음 검토 항목을 만듭니다">{sureNext ? '네, 만들기' : '다음 편집본 만들기'}</button>}
+      {sureFin && <span class="warn">{left > 0 ? `"꼭 확인" 항목이 ${left}건 남아 있습니다. ` : ''}고쳐 달라고 하신 것이 남아 있으면 먼저 "다음 편집본 만들기"를 눌러 주세요. 지금 마무리할까요?</span>}
+      {sureFin && <button class="btn sm" onClick={() => setSureFin(false)}>아니요</button>}
+      {submitted && api.electron && !ask && !sureNext && <button class={'btn sm' + (sureFin || !anns.length ? ' pri' : '')} onClick={() => makeNext('final')} title="새로 쓴 글을 마지막으로 점검하고 편집 표시를 지워 최종 원고로 만듭니다">{sureFin ? '네, 마무리' : '원고 마무리'}</button>}
+      {submitted && api.electron && !ask && !sureFin && <button class={'btn sm' + (anns.length ? ' pri' : '')} onClick={() => makeNext('next')} title="고르신 내용대로 원고를 고치고 다음 검토 항목을 만듭니다">{sureNext ? '네, 만들기' : '다음 편집본 만들기'}</button>}
       {!submitted && <button class={'btn sm' + (left === 0 || ask ? ' pri' : '')} onClick={finish}>{ask ? '그래도 마치기' : '검토 마치기'}</button>}
     </div>
     <div class="banner" key="msg" hidden={!msg}>{msg}</div>
@@ -349,14 +364,15 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
           <div class="row"><label><input type="checkbox" checked={onlyNeed} onChange={e => setOnlyNeed((e.target as HTMLInputElement).checked)} /> 꼭 확인만</label>
             <label><input type="checkbox" checked={onlyTodo} onChange={e => setOnlyTodo((e.target as HTMLInputElement).checked)} /> 남은 것만</label><span class="grow" /><span class="mute sm">{sorted.length}건</span></div>
         </div>
+        {fin && <div class="findone"><b>검토가 끝났습니다</b><p>편집 표시를 지운 최종 원고입니다. 아래 항목은 지난 검토 기록입니다.</p></div>}
         <div class="cards" onMouseEnter={() => { sideHover.current = true }} onMouseLeave={() => { sideHover.current = false }}>
-          {!!loose.length && <Fragment><div class="sec">원고 전체에 대한 질문 · 위치 없는 항목</div>{loose.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={false} ro={!canEdit} onPick={() => setSel(a.id)} onSave={(c, t) => save(a, c, t)} />)}<div class="sec">원고 순서대로</div></Fragment>}
-          {placed.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={a.id === hereId} ro={!canEdit} onPick={() => pick(a)} onSave={(c, t) => save(a, c, t)} />)}
+          {!!loose.length && <Fragment><div class="sec">원고 전체에 대한 질문 · 위치 없는 항목</div>{loose.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={false} ro={!canEdit || !!fin} onPick={() => setSel(a.id)} onSave={(c, t) => save(a, c, t)} />)}<div class="sec">원고 순서대로</div></Fragment>}
+          {placed.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={a.id === hereId} ro={!canEdit || !!fin} onPick={() => pick(a)} onSave={(c, t) => save(a, c, t)} />)}
           {!sorted.length && <p class="mute pad">이 조건에 맞는 항목이 없습니다.</p>}
         </div>
       </aside>
     </div>
-    {work && <Working steps={work.steps} lines={work.lines} onStop={() => api.nextStop(data.dir)} />}
+    {work && <Working final={work.final} steps={work.steps} lines={work.lines} onStop={() => api.nextStop(data.dir)} />}
     {draft && !work && <Review d={draft} busy={busy} onAccept={accept} onDiscard={discard} />}
     {log && <div class="log" key="log"><div class="row"><b>상태 점검 (편집자용)</b><span class="grow" /><button class="btn sm" onClick={() => setLog(null)}>닫기</button></div><pre>{log.join('\n')}</pre></div>}
   </div>

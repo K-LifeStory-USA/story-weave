@@ -161,3 +161,7 @@ button{cursor:pointer}
 .linkb{border:0;background:transparent;padding:0;color:var(--acc);text-decoration:underline;font-size:13px}
 .pop textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel);font-size:14px;line-height:1.6;resize:vertical}
 .btn:disabled{opacity:.5;cursor:default}
+
+/* 막힘 안내 · 마무리 */
+.next.trb{background:var(--warnbg)}.next.fin{background:var(--okbg)}
+.findone{margin:12px 14px 0;padding:12px 14px;border-radius:10px;background:var(--okbg);font-size:14px;line-height:1.6}.findone p{margin:4px 0 0;color:var(--sub);font-size:13px}
