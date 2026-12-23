@@ -8,6 +8,7 @@ export type Ann = {
   need: boolean            // 꼭 고르실 것
   line: number | null      // 원고 줄(1부터). null = 위치 없는 항목
   key?: string             // 그 줄에서 강조할 말
+  find?: string[]          // 줄 번호가 없을 때 원고에서 자리를 찾을 말(앞쪽일수록 중요)
   tag: string              // 카드 머리말
   title: string
   before?: string
@@ -63,7 +64,7 @@ export function buildAnns(R: any): Ann[] {
       textOn: ['fix', 'mat'],
     })
   }
-  for (const q of R.questions || []) out.push({ id: q.id, kind: 'q', stage: q.stage, need: true, line: null, tag: '질문 · ' + q.tag, title: q.q, body: q.ctx, opts: [], textOn: ['*'] })
+  for (const q of R.questions || []) out.push({ id: q.id, kind: 'q', stage: q.stage, need: true, line: q.line || null, key: q.key, find: q.anchor ? [q.anchor] : hints(q.q), tag: '질문 · ' + q.tag, title: q.q, body: q.ctx, opts: [], textOn: ['*'] })
   for (const f of R.figures || []) out.push({
     id: f.id, kind: 'fig', stage: 'dia', need: true, line: f.line, tag: '그림', title: `${f.num} ${f.title}`,
     opts: [O('ok', '이 그림으로 할게요', 'ok'), O('re', '다시 만들어 주세요', 'ed')], textOn: ['re'],
@@ -79,6 +80,37 @@ export function buildAnns(R: any): Ann[] {
     })
   }
   return out
+}
+
+// 질문 문장에서 원고 자리를 찾을 단서: 표·그림 번호, 따옴표 안의 말, 수치
+function hints(q: string): string[] {
+  const out: string[] = []
+  for (const m of q.matchAll(/(표|그림)\s*\d+-\d+/g)) out.push(m[0].replace(/\s+/g, ' '))
+  for (const m of q.matchAll(/['‘「『"“]([^'’」』"”]{2,30})['’」』"”]/g)) out.push(m[1])
+  for (const m of q.matchAll(/\d[\d,.]*\s?(%|년|명|원|달러|회)/g)) out.push(m[0])
+  return out
+}
+/** 줄 번호가 없는 항목의 자리를 원고에서 찾는다. 가장 중요한 단서가 있는 줄 가운데 다른 단서가 가장 많이 겹치는 줄. */
+export function locate(lines: string[], find: string[]): { line: number; key: string } | null {
+  if (!find.length) return null
+  const norm = (s: string) => s.replace(/\\|\*\*|<\/?b>/g, '')
+  for (const main of find) {
+    let best = -1, score = -1
+    lines.forEach((raw, i) => {
+      const s = norm(raw); if (!s.includes(main) || /^\[\^\w+\]:/.test(raw)) return
+      // 표·그림 번호는 제목 줄에서 시작해 아래 몇 줄(표 본문)까지 본다
+      let sc = 0; const near = norm(lines.slice(i, i + 12).join('\n'))
+      for (const f of find) if (f !== main && near.includes(f)) sc++
+      if (/^\s*[-*]\s/.test(raw) && i < 80) sc -= 1          // 차례 줄은 뒤로
+      if (sc > score) { score = sc; best = i }
+    })
+    if (best >= 0) {
+      // 다른 단서가 바로 아래 표 줄에 있으면 그 줄로
+      for (const f of find) if (f !== main) for (let k = best; k < Math.min(lines.length, best + 12); k++) if (norm(lines[k]).includes(f)) return { line: k + 1, key: f }
+      return { line: best + 1, key: main }
+    }
+  }
+  return null
 }
 
 export const decided = (d?: Decision) => !!(d && (d.choice || (d.text && d.text.trim())))

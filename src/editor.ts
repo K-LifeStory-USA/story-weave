@@ -68,6 +68,12 @@ class Img extends WidgetType {
     return f
   }
 }
+class Fn extends WidgetType {
+  constructor(readonly n: string, readonly text: string) { super() }
+  eq(o: Fn) { return o.n === this.n && o.text === this.text }
+  toDOM() { const s = document.createElement('sup'); s.className = 'fnw'; s.textContent = this.n; s.title = this.text || '각주 내용이 없습니다'; return s }
+  ignoreEvent() { return false }
+}
 const cells = (s: string) => s.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim().replace(/\\|\*\*|<\/?b>|\[\^\w+\]/g, ''))
 class Table extends WidgetType {
   constructor(readonly rows: string[], readonly pos: number) { super() }
@@ -93,6 +99,8 @@ function preview(state: EditorState, resolve: (rel: string) => Promise<string>):
   const cur = new Set<number>()
   for (const r of state.selection.ranges) for (let n = doc.lineAt(r.from).number; n <= doc.lineAt(r.to).number; n++) cur.add(n)
   let region: string | null = null
+  const notes = new Map<string, string>()
+  for (let n = 1; n <= doc.lines; n++) { const m = /^\[\^(\w+)\]:\s?(.*)$/.exec(doc.line(n).text); if (m) notes.set(m[1], m[2].replace(/\*\*|<\/?b>/g, '')) }
   for (let n = 1; n <= doc.lines; n++) {
     const ln = doc.line(n), s = ln.text, on = cur.has(n)
     let m: RegExpExecArray | null
@@ -118,16 +126,19 @@ function preview(state: EditorState, resolve: (rel: string) => Promise<string>):
       rs.push(Decoration.line({ class: `hd hd${m[1].length}` }).range(ln.from))
       if (!on) rs.push(Decoration.replace({}).range(ln.from, ln.from + m[0].length))
     } else if ((m = IMG.exec(s))) {
-      rs.push(Decoration.line({ class: 'img-src' }).range(ln.from))
+      rs.push(Decoration.line({ class: on ? 'img-src' : 'img-src img-hide' }).range(ln.from))
       rs.push(Decoration.widget({ widget: new Img(m[2], m[1], resolve), block: true, side: 1 }).range(ln.to))
+      continue
     } else if (/^\[\^\w+\]:/.test(s)) rs.push(Decoration.line({ class: 'fndef' }).range(ln.from))
-    else if (/^\*그림[^*]*\*\s*$/.test(s)) rs.push(Decoration.line({ class: 'cap' }).range(ln.from))
+    else if (/^\*(그림|표)[^*]*\*\s*$/.test(s)) { rs.push(Decoration.line({ class: 'cap' }).range(ln.from)); if (!on) { rs.push(Decoration.replace({}).range(ln.from, ln.from + 1)); const e = ln.from + s.replace(/\s+$/, '').length; rs.push(Decoration.replace({}).range(e - 1, e)) } continue }
     else if (/^(---|\* \* \*)\s*$/.test(s)) rs.push(Decoration.line({ class: 'hr' }).range(ln.from))
     // 글자 강조·각주 표시
-    const re = /\*\*(?=\S)(.+?)\*\*|<b>(.+?)<\/b>|\[\^\w+\](?!:)|\\(?=[\[\]])/g
+    // 굵게는 CommonMark처럼: 여는 ** 뒤와 닫는 ** 앞에 공백이 없어야 하고, 안에 **가 없어야 한다. 짝이 안 맞는 **는 그대로 보인다(원고를 고쳐야 할 곳)
+    const re = /\*\*(?=\S)((?:(?!\*\*).)+?)(?<=\S)\*\*|<b>(.+?)<\/b>|\[\^(\w+)\](?!:)|\\(?=[\[\]])|(?<![*\w])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![*\w])/g
     while ((m = re.exec(s))) {
       const a = ln.from + m.index, b = a + m[0].length
-      if (m[0].startsWith('[^')) { rs.push(Decoration.mark({ class: 'fn' }).range(a, b)); continue }
+      if (m[0].startsWith('[^')) { if (on) rs.push(Decoration.mark({ class: 'fn' }).range(a, b)); else rs.push(Decoration.replace({ widget: new Fn(m[3], notes.get(m[3]) || '') }).range(a, b)); continue }
+      if (m[4] !== undefined) { if (/^[-*]\s/.test(s) && m.index === 0) continue; rs.push(Decoration.mark({ class: 'ital' }).range(a + 1, b - 1)); if (!on) { rs.push(Decoration.replace({}).range(a, a + 1)); rs.push(Decoration.replace({}).range(b - 1, b)) } continue }
       if (m[0] === '\\') { if (!on) rs.push(Decoration.replace({}).range(a, b)); continue }
       const open = m[0].startsWith('**') ? 2 : 3, close = m[0].startsWith('**') ? 2 : 4
       rs.push(Decoration.mark({ class: 'bold' }).range(a + open, b - close))

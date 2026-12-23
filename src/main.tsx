@@ -2,7 +2,7 @@ import { h, render, Fragment } from 'preact'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'preact/hooks'
 import type { EditorView } from '@codemirror/view'
 import { api, MsData, MsInfo, Draft, Hunk } from './api'
-import { Ann, Decision, STAGES, buildAnns, decided, outline } from './model'
+import { Ann, Decision, STAGES, buildAnns, decided, outline, locate } from './model'
 import { createEditor, setAnns, annPositions, jumpTo, jumpToLine } from './editor'
 import './styles.css'
 import '@fontsource/noto-serif-kr/400.css'
@@ -122,7 +122,7 @@ function Review({ d, busy, onAccept, onDiscard }: { d: Draft; busy: boolean; onA
 function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => void; onReload: () => void }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
-  const anns = useMemo(() => buildAnns(data.round), [data])
+  const anns = useMemo(() => { const ls = data.text.split('\n'); return buildAnns(data.round).map(a => { if (a.line == null && a.find) { const p = locate(ls, a.find); if (p) return { ...a, line: p.line, key: p.key } } return a }) }, [data])
   const [dec, setDec] = useState<Record<string, Decision>>(data.decisions || {})
   const [sel, setSel] = useState<string | null>(null)
   const [stages, setStages] = useState<Set<string>>(new Set(['struct', 'fact', 'lin', 'dia']))
