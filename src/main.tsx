@@ -54,6 +54,11 @@ function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
   const [topPos, setTopPos] = useState(0)
   const [pos, setPos] = useState<Map<string, number>>(new Map())
   const [msg, setMsg] = useState('')
+  const [submitted, setSubmitted] = useState(data.submitted || null)
+  const [ask, setAsk] = useState(false)
+  const [editor, setEditor] = useState(false)
+  const hist = useRef<any>(null)
+  useEffect(() => { api.info().then(i => setEditor(i.editor)) }, [])
   const [log, setLog] = useState<string[] | null>(null)
   const timer = useRef<any>(null)
 
@@ -100,21 +105,39 @@ function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
   const curHead = useMemo(() => { const v = view.current; if (!v) return -1; const ln = v.state.doc.lineAt(Math.min(topPos, v.state.doc.length)).number; let k = -1; heads.forEach((x, i) => { if (x.line <= ln + 1) k = i }); return k }, [topPos, heads])
   const countBy = (line: number, next: number) => placed.filter(a => { const v = view.current; if (!v) return false; const l = v.state.doc.lineAt(pos.get(a.id)!).number; return l >= line && l < next && !done.has(a.id) }).length
   const toggle = (id: string) => setStages(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
-  const commit = async () => { if (saved !== 'ok') await api.saveText(data.dir, text); setMsg(await api.commit(data.dir, 'user-edit: 저자 검토·수정 (StoryWeave 앱)')); setTimeout(() => setMsg(''), 6000) }
+  // 이력(저장 지점)은 사용자가 신경 쓰지 않게 자동으로: 고친 뒤 잠시 쉬면, 그리고 원고를 닫을 때 기록한다
+  const record = useCallback(async () => { clearTimeout(hist.current); const e = await api.commit(data.dir, 'user-edit: 저자 검토·수정 (자동 기록)'); if (e) setMsg(e) }, [data])
+  const first = useRef(true)
+  useEffect(() => { if (first.current) { first.current = false; return } clearTimeout(hist.current); hist.current = setTimeout(record, 45000); return () => clearTimeout(hist.current) }, [text, dec])
+  const back = async () => { clearTimeout(timer.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text); await record(); onBack() }
+  const left = need.length - needDone
+  const finish = async () => {
+    if (left > 0 && !ask) { setAsk(true); return }
+    setAsk(false); await api.saveText(data.dir, text)
+    setSubmitted(await api.submit(data.dir, data.roundId, { decided: needDone, total: need.length }))
+  }
   const run = async () => { setLog(['다음 단계를 확인합니다…']); await api.run(data.dir, '/storyweave-editor:sw-edit 지금 상태를 알려 주고, 다음 할 일을 한 문단으로 설명해 줘. 파일은 고치지 마.', l => setLog(x => [...(x || []), l])) }
 
   return <div class="ms">
-    <header class="top">
-      <button class="btn sm" onClick={onBack}>← 원고 목록</button>
+    <header class="top" key="top">
+      <button class="btn sm" onClick={back}>← 원고 목록</button>
       <div class="title"><small>{data.round?.meta?.round?.label ? data.round.meta.round.label + ' 검토' : '원고'}</small><b>{data.title}</b></div>
       <div class="prog"><span>꼭 고르실 것 {needDone} / {need.length}</span><div class="bar"><i style={{ width: (need.length ? needDone / need.length * 100 : 0) + '%' }} /></div></div>
       <span class="grow" />
       <span class={'save ' + saved}>{saved === 'ok' ? '저장됨' : saved === 'saving' ? '저장 중…' : '고치는 중'}</span>
-      <button class="btn sm" onClick={commit} title="지금까지의 수정과 선택을 이력에 남깁니다">저장 지점 만들기</button>
-      {api.electron && <button class="btn sm pri" onClick={run}>다음 할 일</button>}
+      {editor && <button class="btn sm" onClick={run} title="편집자용: 스킬 실행기 점검">상태 점검</button>}
     </header>
-    {msg && <div class="banner">{msg}</div>}
-    <div class="cols">
+    <div class="next" key="next">
+      {submitted ? <Fragment><span class="ok">✓</span><span><b>{new Date(submitted.at).toLocaleDateString('ko-KR')}에 검토를 마치셨습니다.</b> 더 고치거나 고르셔도 됩니다. 바뀐 내용은 계속 저장됩니다.</span></Fragment>
+        : left > 0 ? <span><b>지금 하실 일:</b> 오른쪽의 "꼭 확인" 항목 {left}건을 골라 주세요. 원고는 어디든 눌러서 바로 고치실 수 있습니다.</span>
+        : <span><b>꼭 고르실 것을 모두 고르셨습니다.</b> 더 보실 것이 없으면 "검토 마치기"를 눌러 주세요.</span>}
+      <span class="grow" />
+      {ask && <span class="warn">아직 {left}건이 남아 있습니다. 그래도 마칠까요?</span>}
+      {ask && <button class="btn sm" onClick={() => setAsk(false)}>계속 검토</button>}
+      <button class={'btn sm' + (left === 0 || ask ? ' pri' : '')} onClick={finish}>{submitted ? '다시 마치기' : ask ? '그래도 마치기' : '검토 마치기'}</button>
+    </div>
+    <div class="banner" key="msg" hidden={!msg}>{msg}</div>
+    <div class="cols" key="cols">
       <nav class="outline" aria-label="목차">
         {heads.map((x, i) => { const next = heads.slice(i + 1).find(y => y.level <= x.level)?.line ?? 1e9; const n = x.level <= 2 ? countBy(x.line, next) : 0
           return <button class={`ol l${x.level}${i === curHead ? ' cur' : ''}`} onClick={() => view.current && jumpToLine(view.current, x.line)}><span>{x.text}</span>{!!n && <i>{n}</i>}</button> })}
@@ -133,7 +156,7 @@ function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
         </div>
       </aside>
     </div>
-    {log && <div class="log"><div class="row"><b>다음 할 일</b><span class="grow" /><button class="btn sm" onClick={() => setLog(null)}>닫기</button></div><pre>{log.join('\n')}</pre></div>}
+    {log && <div class="log" key="log"><div class="row"><b>상태 점검 (편집자용)</b><span class="grow" /><button class="btn sm" onClick={() => setLog(null)}>닫기</button></div><pre>{log.join('\n')}</pre></div>}
   </div>
 }
 

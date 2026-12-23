@@ -2,7 +2,7 @@
 import type { Decision } from './model'
 
 export type MsInfo = { dir: string; title: string; author: string; round: string; missing?: boolean }
-export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision> }
+export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision>; submitted?: { at: string } | null }
 export type Api = {
   electron: boolean
   list(): Promise<MsInfo[]>
@@ -11,6 +11,8 @@ export type Api = {
   saveText(dir: string, text: string): Promise<void>
   saveDecisions(dir: string, roundId: string, d: Record<string, Decision>): Promise<void>
   commit(dir: string, message: string): Promise<string>
+  submit(dir: string, roundId: string, info: { decided: number; total: number }): Promise<{ at: string }>
+  info(): Promise<{ editor: boolean }>
   asset(dir: string, rel: string): Promise<string>
   run(dir: string, prompt: string, onLog: (line: string) => void): Promise<void>
 }
@@ -25,6 +27,8 @@ const electronApi: Api = {
   saveText: (dir, text) => sw.invoke('saveText', dir, text),
   saveDecisions: (dir, r, d) => sw.invoke('saveDecisions', dir, r, d),
   commit: (dir, m) => sw.invoke('commit', dir, m),
+  submit: (dir, r, i) => sw.invoke('submit', dir, r, i),
+  info: () => sw.invoke('info'),
   asset: (dir, rel) => sw.invoke('asset', dir, rel),
   run: async (dir, prompt, onLog) => { const off = sw.on('runLog', onLog); try { await sw.invoke('run', dir, prompt) } finally { off() } },
 }
@@ -42,7 +46,9 @@ const webApi: Api = {
   },
   saveText: async () => { /* 브라우저 확인용: 저장하지 않음 */ },
   saveDecisions: async (_d, r, d) => { try { localStorage.setItem('sw-dec-' + r, JSON.stringify(d)) } catch { /* 무시 */ } },
-  commit: async () => '브라우저 확인용 화면에서는 저장 지점을 만들지 않습니다.',
+  commit: async () => '',
+  submit: async () => ({ at: new Date().toISOString() }),
+  info: async () => ({ editor: false }),
   asset: async (_d, rel) => '/ms/' + rel,
   run: async (_d, _p, onLog) => { onLog('앱(Electron)에서만 실행됩니다.') },
 }

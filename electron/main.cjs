@@ -43,7 +43,8 @@ const H = {
     const roundId = (round && round.meta && round.meta.round && round.meta.round.id) || (s.round && s.round.id) || 'r1'
     const dec = readJson(path.join(dir, 'portal', 'rounds', roundId, 'decisions.local.json'), [])
     return { dir, title: m.title || path.basename(dir), author: m.author || '', text: fs.readFileSync(path.join(dir, 'manuscript.md'), 'utf8'), round, roundId,
-             decisions: Object.fromEntries((Array.isArray(dec) ? dec : []).map(d => [d.item, d])) }
+             decisions: Object.fromEntries((Array.isArray(dec) ? dec : []).map(d => [d.item, d])),
+             submitted: readJson(path.join(dir, 'portal', 'rounds', roundId, 'submitted.json')) }
   },
   saveText(dir, text) { guard(dir); const p = path.join(dir, 'manuscript.md'); fs.writeFileSync(p + '.tmp', text); fs.renameSync(p + '.tmp', p) },
   saveDecisions(dir, roundId, map) {
@@ -54,11 +55,21 @@ const H = {
     guard(dir)
     if (!(await git(dir, ['rev-parse', '--is-inside-work-tree'])).ok) return '이 원고 폴더는 아직 이력 관리(Git)가 설정되지 않았습니다.'
     await git(dir, ['add', '-A', 'manuscript.md', 'portal/rounds'])
-    if ((await git(dir, ['diff', '--cached', '--quiet'])).ok) return '바뀐 내용이 없습니다.'
+    if ((await git(dir, ['diff', '--cached', '--quiet'])).ok) return ''
     const hasId = (await git(dir, ['config', 'user.email'])).out
     const r = await git(dir, [...(hasId ? [] : ['-c', 'user.name=StoryWeave', '-c', 'user.email=storyweave@localhost']), 'commit', '-m', message])
-    return r.ok ? '저장 지점을 만들었습니다.' : '저장 지점을 만들지 못했습니다: ' + (r.err || r.out)
+    return r.ok ? '' : '이력에 기록하지 못했습니다: ' + (r.err || r.out)
   },
+  // 저자가 "검토 마치기"를 누름: 회차 폴더에 기록하고 이력에 남긴다
+  async submit(dir, roundId, info) {
+    guard(dir); const rid = String(roundId).replace(/[^\w-]/g, '_')
+    const d = inside(dir, path.join('portal', 'rounds', rid)); fs.mkdirSync(d, { recursive: true })
+    const rec = { round: rid, submitted: true, at: new Date().toISOString(), decided: info.decided, total: info.total }
+    fs.writeFileSync(path.join(d, 'submitted.json'), JSON.stringify(rec, null, 1))
+    await H.commit(dir, `user-edit: 저자 ${rid} 검토 마침 (꼭 고를 것 ${info.decided}/${info.total})`)
+    return rec
+  },
+  info: () => ({ editor: !!process.env.SW_EDITOR }),
   asset(dir, rel) {
     guard(dir); const p = inside(dir, rel)
     const mime = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }[path.extname(p).toLowerCase()]

@@ -22,7 +22,10 @@ button{cursor:pointer}
 .btn.ok{border-color:var(--ok);color:var(--ok)}.btn.ok.on{background:var(--ok);color:var(--panel)}
 .btn.no{border-color:var(--no);color:var(--no)}.btn.no.on{background:var(--no);color:var(--panel)}
 .btn.ed{border-color:var(--ed);color:var(--ed)}.btn.ed.on{background:var(--ed);color:var(--panel)}
-.banner{background:var(--okbg);color:var(--ok);padding:8px 16px;border-bottom:1px solid var(--line)}
+.banner{background:var(--warnbg);color:var(--warn);padding:8px 16px;border-bottom:1px solid var(--line)}
+.banner[hidden]{display:none}
+.next{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 14px;background:var(--accbg);border-bottom:1px solid var(--line);font-size:14px}
+.next .warn{color:var(--warn);font-weight:600}
 .chip{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--accbg);color:var(--acc)}
 
 /* 첫 화면 */
