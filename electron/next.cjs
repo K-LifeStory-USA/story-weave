@@ -78,6 +78,7 @@ module.exports = function makeNext({ userData, pluginPath, commitMain }) {
         `상황: 저자가 ${rid} 검토를 마쳤다. 결정은 회수되어 report/author-reply-${rid}.md 와 portal/rounds/${rid}/decisions.json 에 있다(없으면 고른 항목이 없는 것이다).`,
         `할 일:`,
         `1. storyweave-editor:sw-round-edit 스킬대로 ${next} 편집을 한다. 저자가 결정한 것만 반영한다. 결정하지 않은 항목은 건드리지 않고, 다음 회차에 그대로 다시 묻는다. 반영할 결정이 없으면 원고를 고치지 않는다.`,
+        `1-2. storyweave-editor:sw-format 스킬로 형식을 점검하고 고친다(기호가 그대로 보이는 곳 등). 고친 곳은 편집 기록에 src "fmt"로 남겨 저자가 다음 검토에서 전/후를 확인할 수 있게 한다. 저자의 결정이 없어도 이 단계는 한다.`,
         `2. storyweave-editor:sw-portal-publish 스킬의 1·2단계만 한다: portal/state.json을 ${next}로 갱신하고(prev=${rid}, edits, overrides) portal_build.py를 실행해 portal/build/round.json을 새로 만든다. Artifact 게시, 인쇄본, 공유 안내는 하지 않는다.`,
         `3. 단계마다 커밋한다(git -c user.name=StoryWeave -c user.email=storyweave@localhost commit). 커밋 메시지에 Co-Authored-By나 세션 링크를 넣지 않는다. push는 하지 않는다.`,
         `규칙: 이 폴더 밖의 파일은 고치지 않는다. source/ 는 접수 당시 원본 보관용이며 새 수정본이 아니다. 새 수치는 출처를 확인한 것만 넣고, 저자의 증언은 저자가 말한 것만 쓴다.`,
