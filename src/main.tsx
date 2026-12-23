@@ -52,8 +52,10 @@ function Home({ onOpen }: { onOpen: (dir: string) => void }) {
     <header><div class="logo">StoryWeave</div><span class="grow" />{api.electron && <button class="btn" onClick={() => api.addRoot().then(setList)}>원고 폴더 추가</button>}</header>
     <h1>원고</h1>
     {list === null ? <p class="mute">불러오는 중…</p> : !list.length ? <p class="mute">아직 등록된 원고가 없습니다. "원고 폴더 추가"로 원고가 있는 폴더를 골라 주세요.</p> :
-      <div class="mslist">{list.map(m => <button class="mscard" disabled={m.missing} onClick={() => onOpen(m.dir)}>
-        <b>{m.title}</b><span>{m.author}</span><span class="chip">{m.missing ? '폴더를 찾을 수 없음' : (m.round ? m.round + ' 검토' : '검토 전')}</span><small>{m.dir}</small></button>)}</div>}
+      <div class="mslist">{list.map(m => <button class={'mscard' + (m.sandbox ? ' sb' : '')} disabled={m.missing || m.locked} onClick={() => onOpen(m.dir)}>
+        <b>{m.title}</b><span>{m.author}</span>
+        <span class="row">{m.sandbox && <span class="chip sbx">시험용</span>}<span class="chip">{m.missing ? '폴더를 찾을 수 없음' : (m.round ? m.round + ' 검토' : '검토 전')}</span>{m.locked && <span class="mute sm">진짜 원고 · 개발 실행에서는 열지 않습니다</span>}</span>
+        <small>{m.dir}</small></button>)}</div>}
   </div>
 }
 
@@ -192,7 +194,10 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
   useEffect(() => { if (first.current) { first.current = false; return } clearTimeout(hist.current); hist.current = setTimeout(record, 45000); return () => clearTimeout(hist.current) }, [text, dec])
   const back = async () => { clearTimeout(timer.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text); await record(); onBack() }
   const left = need.length - needDone
+  const [sureNext, setSureNext] = useState(false)
   const makeNext = async () => {
+    if (!data.sandbox && !sureNext) { setSureNext(true); return }
+    setSureNext(false)
     clearTimeout(timer.current); clearTimeout(hist.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text)
     setWork({ steps: ['준비하는 중'], lines: [] })
     try {
@@ -218,6 +223,7 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
     <header class="top" key="top">
       <button class="btn sm" onClick={back}>← 원고 목록</button>
       <div class="title"><small>{data.round?.meta?.round?.label ? data.round.meta.round.label + ' 검토' : '원고'}</small><b>{data.title}</b></div>
+      {data.sandbox && <span class="chip sbx">시험용 원고</span>}
       <div class="prog"><span>꼭 고르실 것 {needDone} / {need.length}</span><div class="bar"><i style={{ width: (need.length ? needDone / need.length * 100 : 0) + '%' }} /></div></div>
       <span class="grow" />
       <span class={'save ' + saved}>{saved === 'ok' ? '저장됨' : saved === 'saving' ? '저장 중…' : '고치는 중'}</span>
@@ -231,7 +237,9 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
       <span class="grow" />
       {ask && <span class="warn">아직 {left}건이 남아 있습니다. 그래도 마칠까요?</span>}
       {ask && <button class="btn sm" onClick={() => setAsk(false)}>계속 검토</button>}
-      {submitted && api.electron && !ask && <button class="btn sm pri" onClick={makeNext} title="고르신 내용대로 원고를 고치고 다음 검토 항목을 만듭니다">다음 편집본 만들기</button>}
+      {sureNext && <span class="warn">「{data.title}」의 다음 편집본을 만들까요?</span>}
+      {sureNext && <button class="btn sm" onClick={() => setSureNext(false)}>아니요</button>}
+      {submitted && api.electron && !ask && <button class="btn sm pri" onClick={makeNext} title="고르신 내용대로 원고를 고치고 다음 검토 항목을 만듭니다">{sureNext ? '네, 만들기' : '다음 편집본 만들기'}</button>}
       {!submitted && <button class={'btn sm' + (left === 0 || ask ? ' pri' : '')} onClick={finish}>{ask ? '그래도 마치기' : '검토 마치기'}</button>}
     </div>
     <div class="banner" key="msg" hidden={!msg}>{msg}</div>

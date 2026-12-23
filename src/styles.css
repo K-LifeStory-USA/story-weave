@@ -141,3 +141,7 @@ button{cursor:pointer}
 .bf2{color:var(--sub)}.bf2 mark{color:var(--no);text-decoration:line-through;background:var(--nobg)}
 .af2 mark{color:var(--ok);background:var(--okbg)}
 .foot{border-top:1px solid var(--line2);padding-top:14px}
+
+.chip.sbx{background:var(--warn);color:var(--panel)}
+.mscard.sb{border-style:dashed}
+.mscard:disabled{opacity:.55;cursor:default}

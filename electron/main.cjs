@@ -21,12 +21,19 @@ function findManuscripts(root) {
   }
   return dirs.map(dir => {
     const m = readJson(path.join(dir, 'manifest.json'), {}), s = readJson(path.join(dir, 'portal', 'state.json'), {})
-    return { dir, title: m.title || path.basename(dir), author: m.author || '', round: (s.round && s.round.label) || '' }
+    const sandbox = !!m.sandbox
+    // 개발 실행(npm run dev)에서는 시험용 원고만 연다. 진짜 원고를 열려면 SW_REAL=1
+    return { dir, title: m.title || path.basename(dir), author: m.author || '', round: (s.round && s.round.label) || '', sandbox, locked: DEV && !sandbox && !process.env.SW_REAL }
   })
 }
+const DEV = !!process.env.SW_DEV
 const list = () => loadCfg().roots.flatMap(findManuscripts)
-const known = dir => list().some(m => m.dir === dir)          // 등록된 원고 폴더 밖은 건드리지 않는다
-const guard = dir => { if (!known(dir)) throw new Error('등록되지 않은 원고 폴더입니다.'); return dir }
+const guard = dir => {                                        // 등록된 원고 폴더 밖은 건드리지 않는다
+  const m = list().find(x => x.dir === dir)
+  if (!m) throw new Error('등록되지 않은 원고 폴더입니다.')
+  if (m.locked) throw new Error('개발 실행에서는 시험용 원고만 엽니다.')
+  return dir
+}
 const inside = (dir, rel) => { const p = path.resolve(dir, rel); if (!p.startsWith(path.resolve(dir) + path.sep)) throw new Error('원고 폴더 밖의 파일입니다.'); return p }
 const git = (dir, args) => new Promise(res => execFile('git', ['-C', dir, ...args], { maxBuffer: 1 << 24 }, (e, out, err) => res({ ok: !e, out: (out || '').trim(), err: (err || '').trim() })))
 
@@ -43,7 +50,7 @@ const H = {
     const round = readJson(path.join(dir, 'portal', 'build', 'round.json'))
     const roundId = (round && round.meta && round.meta.round && round.meta.round.id) || (s.round && s.round.id) || 'r1'
     const dec = readJson(path.join(dir, 'portal', 'rounds', roundId, 'decisions.local.json'), [])
-    return { dir, title: m.title || path.basename(dir), author: m.author || '', text: fs.readFileSync(path.join(dir, 'manuscript.md'), 'utf8'), round, roundId,
+    return { dir, title: m.title || path.basename(dir), author: m.author || '', sandbox: !!m.sandbox, text: fs.readFileSync(path.join(dir, 'manuscript.md'), 'utf8'), round, roundId,
              decisions: Object.fromEntries((Array.isArray(dec) ? dec : []).map(d => [d.item, d])),
              submitted: readJson(path.join(dir, 'portal', 'rounds', roundId, 'submitted.json')) }
   },
@@ -99,7 +106,8 @@ function createWindow() {
   if (process.env.SW_DEV) w.loadURL('http://localhost:5173'); else w.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
 }
 app.whenReady().then(() => {
-  if (process.env.SW_ROOT) { const c = loadCfg(); if (!c.roots.includes(process.env.SW_ROOT)) { c.roots.push(process.env.SW_ROOT); saveCfg(c) } }
+  const auto = [process.env.SW_ROOT, DEV && path.resolve(__dirname, '..', '..', 'sandbox-manuscript')].filter(p => p && fs.existsSync(p))
+  if (auto.length) { const c = loadCfg(); for (const p of auto) if (!c.roots.includes(p)) c.roots.push(p); saveCfg(c) }
   createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow() })
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

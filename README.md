@@ -31,9 +31,11 @@
 ```
 cd story-weave
 npm install
-SW_ROOT=/Volumes/sourcecode/projects-kstory/authoring-korean-economic-routes npm run dev
+npm run dev
 ```
 - `SW_ROOT`는 처음 한 번만(원고 폴더 등록). 앱의 "원고 폴더 추가"로도 등록할 수 있다.
+- **개발 실행(`npm run dev`)에서는 시험용 원고(manifest.json에 `"sandbox": true`)만 열린다.** 옆 폴더 `../sandbox-manuscript`는 자동 등록된다. 진짜 원고를 열어야 하면 `SW_REAL=1 npm run dev`.
+- 시험용 사본 새로 만들기: `git clone authoring-… sandbox-manuscript` → `git remote remove origin` → manifest.json에 `"sandbox": true`
 - 화면만 브라우저로 볼 때: `SW_DEV_MS=<원고 폴더> npm run web` → http://localhost:5173 (읽기 전용)
 - 스킬 실행에는 이 컴퓨터에 Claude Code 로그인이 되어 있어야 한다. 플러그인 위치는 기본으로 옆 폴더 `../kstory-claude-marketplace/plugins/storyweave-editor`.
 

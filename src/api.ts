@@ -1,8 +1,8 @@
 // 화면 ↔ 파일 시스템. Electron에서는 preload의 window.sw, 브라우저(화면 확인용)에서는 /ms/* 읽기 전용.
 import type { Decision } from './model'
 
-export type MsInfo = { dir: string; title: string; author: string; round: string; missing?: boolean }
-export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision>; submitted?: { at: string } | null }
+export type MsInfo = { dir: string; title: string; author: string; round: string; missing?: boolean; sandbox?: boolean; locked?: boolean }
+export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision>; submitted?: { at: string } | null; sandbox?: boolean }
 export type Hunk = { before: string[]; after: string[] }
 export type Draft = { summary: string; next: string; hunks: Hunk[]; total: number; files: string }
 export type NextStatus = { state: 'none' | 'running' | 'pending'; draft?: Draft }
