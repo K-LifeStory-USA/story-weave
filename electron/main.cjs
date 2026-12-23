@@ -43,6 +43,8 @@ const guard = dir => {                                        // 등록된 원�
 const inside = (dir, rel) => { const p = path.resolve(dir, rel); if (!p.startsWith(path.resolve(dir) + path.sep)) throw new Error('원고 폴더 밖의 파일입니다.'); return p }
 const git = (dir, args) => new Promise(res => execFile('git', ['-C', dir, ...args], { maxBuffer: 1 << 24 }, (e, out, err) => res({ ok: !e, out: (out || '').trim(), err: (err || '').trim() })))
 
+const gitRaw = (dir, args) => new Promise(res => execFile('git', ['-C', dir, ...args], { maxBuffer: 1 << 26 }, (e, out) => res(e ? null : String(out))))
+
 const H = {
   list,
   async addRoot() {
@@ -50,13 +52,31 @@ const H = {
     if (!r.canceled && r.filePaths[0]) { const c = loadCfg(); if (!c.roots.includes(r.filePaths[0])) c.roots.push(r.filePaths[0]); saveCfg(c) }
     return list()
   },
-  open(dir) {
+  // 검토 항목을 만든 때의 원고(기준본)와 지금 원고의 차이. 항목의 줄 번호를 지금 원고에 맞추는 데 쓴다.
+  async shiftOf(dir, round) {
+    try {
+      guard(dir)
+      let base = null; const blob = round && round.meta && round.meta.base && round.meta.base.blob
+      if (blob && /^[0-9a-f]{40}$/.test(blob)) base = await gitRaw(dir, ['cat-file', '-p', blob])
+      if (base == null) {       // 예전 회차: 회차 상태(portal/state.json)가 마지막으로 기록된 때의 원고
+        const c = (await git(dir, ['log', '-1', '--format=%H', '--', 'portal/state.json'])).out
+        if (c) base = await gitRaw(dir, ['show', c + ':manuscript.md'])
+      }
+      if (base == null) return []
+      const tmp = path.join(app.getPath('temp'), `sw-base-${process.pid}-${Date.now()}.md`); fs.writeFileSync(tmp, base)
+      const d = await new Promise(res => execFile('git', ['diff', '--no-index', '-U0', '--no-color', tmp, path.join(dir, 'manuscript.md')], { maxBuffer: 1 << 26 }, (_e, out) => res(String(out || ''))))
+      fs.rmSync(tmp, { force: true })
+      const out = []; for (const l of d.split('\n')) { const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(l); if (m) out.push([+m[1], m[2] === undefined ? 1 : +m[2], +m[3], m[4] === undefined ? 1 : +m[4]]) }
+      return out
+    } catch { return [] }
+  },
+  async open(dir) {
     guard(dir)
     const m = readJson(path.join(dir, 'manifest.json'), {}), s = readJson(path.join(dir, 'portal', 'state.json'), {})
     const round = readJson(path.join(dir, 'portal', 'build', 'round.json'))
     const roundId = (round && round.meta && round.meta.round && round.meta.round.id) || (s.round && s.round.id) || 'r1'
     const dec = readJson(path.join(dir, 'portal', 'rounds', roundId, 'decisions.local.json'), [])
-    return { dir, title: m.title || path.basename(dir), author: m.author || '', sandbox: !!m.sandbox, me: me(), collab: sync.collab(dir), text: fs.readFileSync(path.join(dir, 'manuscript.md'), 'utf8'), round, roundId,
+    return { dir, shift: await H.shiftOf(dir, round), title: m.title || path.basename(dir), author: m.author || '', sandbox: !!m.sandbox, me: me(), collab: sync.collab(dir), text: fs.readFileSync(path.join(dir, 'manuscript.md'), 'utf8'), round, roundId,
              decisions: Object.fromEntries((Array.isArray(dec) ? dec : []).map(d => [d.item, d])),
              submitted: readJson(path.join(dir, 'portal', 'rounds', roundId, 'submitted.json')), final: readJson(path.join(dir, 'portal', 'final.json')), finalCheck: (() => { try { return fs.readFileSync(path.join(dir, 'report', 'final-check.md'), 'utf8') } catch { return '' } })() }
   },
@@ -140,7 +160,7 @@ const H = {
     }
     return { hunks: hunks.slice(0, 200), total: hunks.length }
   },
-  async historyText(dir, sha) { guard(dir); if (!/^[0-9a-f]{7,40}$/.test(sha)) return null; const r = await git(dir, ['show', sha + ':manuscript.md']); return r.ok ? r.out + '\n' : null },
+  async historyText(dir, sha) { guard(dir); if (!/^[0-9a-f]{7,40}$/.test(sha)) return null; return gitRaw(dir, ['show', sha + ':manuscript.md']) },
   // 마무리를 풀고 다시 검토(편집자용)
   async reopen(dir) { guard(dir); fs.rmSync(path.join(dir, 'portal', 'final.json'), { force: true }); await git(dir, ['add', '-A', 'portal/final.json']); return H.commit(dir, 'sw-final: 마무리 풀고 다시 검토') },
   async exportDocx(dir) {

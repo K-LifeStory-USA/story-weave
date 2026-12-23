@@ -170,3 +170,5 @@ button{cursor:pointer}
 .pop.past{width:320px}.plist{display:flex;flex-direction:column;gap:2px;max-height:46vh;overflow:auto}.plist .opt{display:flex;justify-content:space-between;gap:10px;text-align:left}
 .pastrow{padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--line)}.pastrow .row{margin-top:6px}
 .findone .fs{color:var(--ink);font-size:13.5px;margin-top:8px}.findone details{margin-top:8px;font-size:13px}.findone summary{cursor:pointer;font-weight:600}.findone .fc{max-height:40vh;overflow:auto;margin-top:6px;line-height:1.65}
+
+.card .stale{font-size:12.5px;color:var(--warn);background:var(--warnbg);border-radius:6px;padding:4px 8px;margin:4px 0}

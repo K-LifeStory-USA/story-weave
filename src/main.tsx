@@ -2,7 +2,7 @@ import { h, render, Fragment } from 'preact'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'preact/hooks'
 import type { EditorView } from '@codemirror/view'
 import { api, MsData, MsInfo, Draft, Hunk, Me, Collab, SyncState, Help, Trouble, Past, PastHunk, PrintCard } from './api'
-import { Ann, Decision, STAGES, buildAnns, decided, outline, locate } from './model'
+import { Ann, Decision, STAGES, buildAnns, reanchor, decided, outline, locate } from './model'
 import { createEditor, setAnns, annPositions, jumpTo, jumpToLine, setReadOnly, restoreLines, replaceAll } from './editor'
 import './styles.css'
 import '@fontsource/noto-serif-kr/400.css'
@@ -110,6 +110,7 @@ function Card({ a, d, sel, here, ro, onPick, onSave }: { a: Ann; d?: Decision; s
   const showText = a.textOn && (a.textOn.includes('*') || (st && a.textOn.includes(st)))
   return <article id={'card-' + a.id} class={`card k-${a.kind}${sel ? ' sel' : ''}${decided(d) ? ' done' : ''}${here ? ' here' : ''}`} onClick={onPick}>
     <div class="row"><span class={`tag t-${a.kind}`}>{a.tag}</span>{a.need && <span class="need">꼭 확인</span>}<span class="grow" />{decided(d) && <span class="ok">✓</span>}{a.line == null && <span class="mute sm">위치 없음</span>}</div>
+    {a.stale && <div class="stale">이 항목을 만든 뒤에 원고의 이 부분이 바뀌었습니다. 아직 해당하는지 봐 주세요.</div>}
     <b class="tt">{a.title}</b>
     {a.before && <div class="bf">{a.before}</div>}
     {a.after && <div class="af">{a.after}</div>}
@@ -225,7 +226,7 @@ function HelpRow({ req, onJump, onReply }: { req: Help; onJump: () => void; onRe
 function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => void; onReload: () => void }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
-  const anns = useMemo(() => { const ls = data.text.split('\n'); return buildAnns(data.round).map(a => { if (a.line == null && a.find) { const p = locate(ls, a.find); if (p) return { ...a, line: p.line, key: p.key } } return a }) }, [data])
+  const anns = useMemo(() => { const ls = data.text.split('\n'); return reanchor(buildAnns(data.round), data.shift || [], ls).map(a => { if (a.line == null && a.find) { const p = locate(ls, a.find); if (p) return { ...a, line: p.line, key: p.key } } return a }) }, [data])
   const [dec, setDec] = useState<Record<string, Decision>>(data.decisions || {})
   const [sel, setSel] = useState<string | null>(null)
   const [stages, setStages] = useState<Set<string>>(new Set(['struct', 'fact', 'lin', 'dia']))

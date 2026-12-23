@@ -18,6 +18,7 @@ export type Ann = {
   opts: Opt[]
   textOn?: string[]        // 이 선택을 고르면 글 입력란을 연다 ('*' = 항상)
   more?: number            // 같은 수정이 더 있는 곳 수
+  stale?: boolean          // 검토 항목을 만든 뒤 이 자리의 글이 바뀌어, 단서(key)를 찾지 못했다
 }
 export type Decision = { round: string; item: string; kind: string; choice: string | null; text?: string; at: string }
 
@@ -111,6 +112,39 @@ export function locate(lines: string[], find: string[]): { line: number; key: st
     }
   }
   return null
+}
+
+/** 검토 항목을 만든 때의 원고(기준본)와 지금 원고의 차이 묶음: [옛 시작 줄, 옛 줄 수, 새 시작 줄, 새 줄 수] (git diff -U0의 헤더 그대로) */
+export type Shift = [number, number, number, number]
+/**
+ * 항목의 줄 번호를 지금 원고에 맞춘다. 원고에 ID를 심지 않고, 기준본과의 차이로 자리를 옮긴다.
+ * 1) 바뀌지 않은 줄은 앞에서 늘거나 준 줄 수만큼 민다. 2) 바뀐 묶음 안의 줄은 새 묶음에서 단서(key)가 있는 줄을 찾는다.
+ * 3) 그래도 단서가 없으면 가까운 줄, 원고 전체(한 곳뿐일 때) 순으로 찾고, 못 찾으면 stale로 표시한다.
+ */
+export function reanchor(anns: Ann[], shift: Shift[], lines: string[]): Ann[] {
+  const norm = (s: string) => s.replace(/\\|\*\*|<\/?b>/g, '')
+  const N = lines.map(norm)
+  const has = (ln: number, key: string) => ln >= 1 && ln <= N.length && N[ln - 1].includes(key)
+  return anns.map(a => {
+    if (a.line == null) return a
+    let line = a.line, inside = false
+    for (const [s, b, c, d] of shift) {
+      const oldEnd = b ? s + b : s + 1, newEnd = d ? c + d : c + 1        // 묶음 바로 다음 줄(옛·새)
+      if (a.line < (b ? s : s + 1)) break
+      if (a.line >= oldEnd) { line = a.line + (newEnd - oldEnd); continue }
+      inside = true; line = d ? Math.min(c + (a.line - s), c + d - 1) : Math.max(1, c)
+      if (a.key && d) { const k = norm(a.key); for (let i = c; i < c + d; i++) if (has(i, k)) { line = i; inside = false; break } }
+      break
+    }
+    line = Math.max(1, Math.min(line, lines.length))
+    if (!a.key) return line === a.line && !inside ? a : { ...a, line, stale: inside && a.kind !== 'q' || undefined }
+    const k = norm(a.key)
+    if (has(line, k)) return line === a.line ? a : { ...a, line }
+    for (let r = 1; r <= 20; r++) { if (has(line - r, k)) return { ...a, line: line - r }; if (has(line + r, k)) return { ...a, line: line + r } }
+    let hit = -1, n = 0; N.forEach((s, i) => { if (s.includes(k)) { n++; hit = i + 1 } })
+    if (n === 1) return { ...a, line: hit }
+    return { ...a, line, stale: inside || undefined }
+  })
 }
 
 export const decided = (d?: Decision) => !!(d && (d.choice || (d.text && d.text.trim())))
