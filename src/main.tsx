@@ -138,7 +138,7 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
   const [work, setWork] = useState<{ steps: string[]; lines: string[] } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { api.nextStatus(data.dir).then(s => { if (s.state === 'pending' && s.draft) setDraft(s.draft) }) }, [data])
+  useEffect(() => { api.nextStatus(data.dir).then(s => { if (s.state === 'pending' && s.draft) setDraft(s.draft) }).catch(() => {}) }, [data])
   useEffect(() => { api.info().then(i => setEditor(i.editor)) }, [])
   const [log, setLog] = useState<string[] | null>(null)
   const timer = useRef<any>(null)
@@ -195,10 +195,15 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
   const makeNext = async () => {
     clearTimeout(timer.current); clearTimeout(hist.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text)
     setWork({ steps: ['준비하는 중'], lines: [] })
-    const r = await api.nextStart(data.dir, e => setWork(w => w && ({ steps: e.step && w.steps[w.steps.length - 1] !== e.step ? [...w.steps, e.step] : w.steps, lines: e.line ? [...w.lines, e.line].slice(-400) : w.lines })))
-    setWork(null)
-    if (!r.ok) { setMsg(r.error || '만들지 못했습니다.'); return }
-    const s = await api.nextStatus(data.dir); if (s.draft) setDraft(s.draft)
+    try {
+      const r = await api.nextStart(data.dir, e => setWork(w => w && ({ steps: e.step && w.steps[w.steps.length - 1] !== e.step ? [...w.steps, e.step] : w.steps, lines: e.line ? [...w.lines, e.line].slice(-400) : w.lines })))
+      setWork(null)
+      if (!r.ok) { setMsg(r.error || '만들지 못했습니다.'); return }
+      const s = await api.nextStatus(data.dir); if (s.draft) setDraft(s.draft)
+    } catch (e: any) {
+      setWork(null)
+      setMsg(/No handler registered/.test(String(e?.message)) ? '앱이 새 버전으로 바뀌었습니다. 앱을 완전히 끄고 다시 켜 주세요.' : '만들지 못했습니다: ' + (e?.message || e))
+    }
   }
   const accept = async () => { setBusy(true); const e = await api.nextAccept(data.dir); setBusy(false); if (e) { setMsg(e); return } setDraft(null); onReload() }
   const discard = async () => { setBusy(true); await api.nextDiscard(data.dir); setBusy(false); setDraft(null) }
