@@ -1,0 +1,42 @@
+# StoryWeave (앱)
+
+원고가 가운데 있는 편집·검토 앱. KStory 내부용.
+저자가 자기 컴퓨터에서 직접 돌리고, 막힐 때만 편집자가 같은 원고를 열어 함께 본다.
+
+> v0.1 골격. 지금 운영 중인 포털(claude.ai Artifact)과 플러그인 0.2.x는 건드리지 않고 따로 만든다.
+
+## 지금 되는 것
+
+- 원고 목록 → 원고 열기
+- **원고 전문 편집기**: 파일은 Markdown 그대로, 화면은 책처럼(제목·굵은 글씨·각주 표시·표·그림). 고치면 자동 저장
+- **검토 항목이 원고 옆에**: 오른쪽 카드를 누르면 원고의 그 자리로, 원고의 표시를 누르면 그 카드로. 원고를 고쳐도 표시가 자리를 따라감
+- 옮겨 온 부분(파란 선)·편집 초안(보라 점선) 표시
+- 왼쪽 목차(장마다 남은 항목 수), 단계 필터, "꼭 확인만", "남은 것만"
+- 결정은 원고 폴더의 `portal/rounds/<회차>/decisions.local.json`에 저장 (포털 db와 같은 형식 → `portal_pull.py`로 회수 가능)
+- "저장 지점 만들기" = `user-edit:` 커밋
+
+## 아직 안 되는 것
+
+- "다음 할 일"(스킬 실행)은 실험 단계: 지금은 상태를 읽어 설명만 한다(읽기 전용 도구만 허용)
+- 원격 저장소 동기화, 도움 요청, 편집자 이어받기
+- 문단 고정 ID(지금은 줄 번호로 처음 자리를 잡고, 그 뒤로는 편집기가 따라감)
+- 인쇄본 만들기 버튼, 설치 파일(.dmg)
+
+## 실행 (Mac)
+
+```
+cd story-weave
+npm install
+SW_ROOT=/Volumes/sourcecode/projects-kstory/authoring-korean-economic-routes npm run dev
+```
+- `SW_ROOT`는 처음 한 번만(원고 폴더 등록). 앱의 "원고 폴더 추가"로도 등록할 수 있다.
+- 화면만 브라우저로 볼 때: `SW_DEV_MS=<원고 폴더> npm run web` → http://localhost:5173 (읽기 전용)
+- 스킬 실행에는 이 컴퓨터에 Claude Code 로그인이 되어 있어야 한다. 플러그인 위치는 기본으로 옆 폴더 `../kstory-claude-marketplace/plugins/storyweave-editor`.
+
+## 폴더
+
+```
+electron/   main.cjs(파일·Git·IPC), preload.cjs, agent.cjs(Agent SDK 실행기)
+src/        main.tsx(화면), editor.ts(편집기·표시), model.ts(검토 항목), api.ts(파일 접근), styles.css
+docs/       architecture.md
+```

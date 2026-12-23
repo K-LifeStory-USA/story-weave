@@ -1,0 +1,147 @@
+import { h, render, Fragment } from 'preact'
+import { useEffect, useMemo, useRef, useState, useCallback } from 'preact/hooks'
+import type { EditorView } from '@codemirror/view'
+import { api, MsData, MsInfo } from './api'
+import { Ann, Decision, STAGES, buildAnns, decided, outline } from './model'
+import { createEditor, setAnns, annPositions, jumpTo, jumpToLine } from './editor'
+import './styles.css'
+
+/* ---------- 첫 화면: 원고 목록 ---------- */
+function Home({ onOpen }: { onOpen: (dir: string) => void }) {
+  const [list, setList] = useState<MsInfo[] | null>(null)
+  useEffect(() => { api.list().then(setList) }, [])
+  return <div class="home">
+    <header><div class="logo">StoryWeave</div><span class="grow" />{api.electron && <button class="btn" onClick={() => api.addRoot().then(setList)}>원고 폴더 추가</button>}</header>
+    <h1>원고</h1>
+    {list === null ? <p class="mute">불러오는 중…</p> : !list.length ? <p class="mute">아직 등록된 원고가 없습니다. "원고 폴더 추가"로 원고가 있는 폴더를 골라 주세요.</p> :
+      <div class="mslist">{list.map(m => <button class="mscard" disabled={m.missing} onClick={() => onOpen(m.dir)}>
+        <b>{m.title}</b><span>{m.author}</span><span class="chip">{m.missing ? '폴더를 찾을 수 없음' : (m.round ? m.round + ' 검토' : '검토 전')}</span><small>{m.dir}</small></button>)}</div>}
+  </div>
+}
+
+/* ---------- 검토 카드 ---------- */
+function Card({ a, d, sel, here, onPick, onSave }: { a: Ann; d?: Decision; sel: boolean; here: boolean; onPick: () => void; onSave: (choice: string | null, text?: string) => void }) {
+  const [text, setText] = useState(d?.text || '')
+  useEffect(() => { setText(d?.text || '') }, [d?.text])
+  const st = d?.choice || null
+  const showText = a.textOn && (a.textOn.includes('*') || (st && a.textOn.includes(st)))
+  return <article id={'card-' + a.id} class={`card k-${a.kind}${sel ? ' sel' : ''}${decided(d) ? ' done' : ''}${here ? ' here' : ''}`} onClick={onPick}>
+    <div class="row"><span class={`tag t-${a.kind}`}>{a.tag}</span>{a.need && <span class="need">꼭 확인</span>}<span class="grow" />{decided(d) && <span class="ok">✓</span>}{a.line == null && <span class="mute sm">위치 없음</span>}</div>
+    <b class="tt">{a.title}</b>
+    {a.before && <div class="bf">{a.before}</div>}
+    {a.after && <div class="af">{a.after}</div>}
+    {a.body && <div class="body">{a.body}</div>}
+    {a.ask && <div class="ask">{a.ask}</div>}
+    {!!a.more && <div class="mute sm">같은 수정이 {a.more}곳 더 있습니다</div>}
+    {!!a.opts.length && <div class="row opts">{a.opts.map(o => <button class={`btn sm ${o.tone}${st === o.v ? ' on' : ''}`} onClick={e => { e.stopPropagation(); onSave(st === o.v ? null : o.v, text) }}>{o.label}</button>)}</div>}
+    {showText && <textarea rows={3} value={text} placeholder={a.kind === 'q' ? '답변을 적어 주세요' : '의견이나 고칠 내용을 적어 주세요'} onClick={e => e.stopPropagation()}
+      onInput={e => setText((e.target as HTMLTextAreaElement).value)} onBlur={() => { if (text !== (d?.text || '')) onSave(st, text) }} />}
+  </article>
+}
+
+/* ---------- 원고 화면 ---------- */
+function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
+  const host = useRef<HTMLDivElement>(null)
+  const view = useRef<EditorView | null>(null)
+  const anns = useMemo(() => buildAnns(data.round), [data])
+  const [dec, setDec] = useState<Record<string, Decision>>(data.decisions || {})
+  const [sel, setSel] = useState<string | null>(null)
+  const [stages, setStages] = useState<Set<string>>(new Set(['struct', 'fact', 'lin', 'dia']))
+  const [onlyNeed, setOnlyNeed] = useState(false)
+  const [onlyTodo, setOnlyTodo] = useState(false)
+  const [text, setText] = useState(data.text)
+  const [saved, setSaved] = useState<'ok' | 'dirty' | 'saving'>('ok')
+  const [topPos, setTopPos] = useState(0)
+  const [pos, setPos] = useState<Map<string, number>>(new Map())
+  const [msg, setMsg] = useState('')
+  const [log, setLog] = useState<string[] | null>(null)
+  const timer = useRef<any>(null)
+
+  const shownAnns = useMemo(() => anns.filter(a => stages.has(a.stage) && (!onlyNeed || a.need) && (!onlyTodo || !decided(dec[a.id]))), [anns, stages, onlyNeed, onlyTodo, dec])
+  const done = useMemo(() => new Set(anns.filter(a => decided(dec[a.id])).map(a => a.id)), [anns, dec])
+  const need = anns.filter(a => a.need), needDone = need.filter(a => done.has(a.id)).length
+
+  useEffect(() => {
+    const v = createEditor({
+      parent: host.current!, text: data.text, asset: rel => api.asset(data.dir, rel.includes('_attachments/') ? '_attachments/' + rel.split('_attachments/')[1] : rel),
+      onChange: t => { setText(t); setSaved('dirty'); clearTimeout(timer.current); timer.current = setTimeout(() => { setSaved('saving'); api.saveText(data.dir, t).then(() => setSaved('ok')) }, 900) },
+      onAnnClick: id => { setSel(id); requestAnimationFrame(() => document.getElementById('card-' + id)?.scrollIntoView({ block: 'center', behavior: 'smooth' })) },
+      onScroll: setTopPos,
+    })
+    view.current = v
+    return () => v.destroy()
+  }, [data])
+
+  // 표시 갱신 (필터·선택·결정이 바뀔 때). 숨긴 항목도 자리는 계속 따라간다.
+  useEffect(() => {
+    const v = view.current; if (!v) return
+    v.dispatch({ effects: setAnns.of({ anns, selected: sel, done, shown: new Set(shownAnns.map(a => a.id)) }) })
+    setPos(annPositions(v.state))
+  }, [anns, shownAnns, sel, done])
+  useEffect(() => { const v = view.current; if (v) setPos(annPositions(v.state)) }, [text])
+
+  const save = useCallback((a: Ann, choice: string | null, t?: string) => {
+    setDec(m => {
+      const n = { ...m }
+      if (!choice && !(t && t.trim())) delete n[a.id]
+      else n[a.id] = { round: data.roundId, item: a.id, kind: a.kind, choice, text: t || '', at: new Date().toISOString() }
+      api.saveDecisions(data.dir, data.roundId, n)
+      return n
+    })
+  }, [data])
+
+  const pick = (a: Ann) => { setSel(a.id); const p = pos.get(a.id); if (p != null && view.current) jumpTo(view.current, p) }
+  const sorted = useMemo(() => [...shownAnns].sort((x, y) => (pos.get(x.id) ?? -1) - (pos.get(y.id) ?? -1)), [shownAnns, pos])
+  const loose = sorted.filter(a => !pos.has(a.id)), placed = sorted.filter(a => pos.has(a.id))
+  const hereId = (placed.find(a => pos.get(a.id)! >= topPos) || placed[placed.length - 1])?.id
+  const sideHover = useRef(false)
+  useEffect(() => { if (hereId && !sideHover.current) document.getElementById('card-' + hereId)?.scrollIntoView({ block: 'start' }) }, [hereId])
+  const heads = useMemo(() => outline(text), [text])
+  const curHead = useMemo(() => { const v = view.current; if (!v) return -1; const ln = v.state.doc.lineAt(Math.min(topPos, v.state.doc.length)).number; let k = -1; heads.forEach((x, i) => { if (x.line <= ln + 1) k = i }); return k }, [topPos, heads])
+  const countBy = (line: number, next: number) => placed.filter(a => { const v = view.current; if (!v) return false; const l = v.state.doc.lineAt(pos.get(a.id)!).number; return l >= line && l < next && !done.has(a.id) }).length
+  const toggle = (id: string) => setStages(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const commit = async () => { if (saved !== 'ok') await api.saveText(data.dir, text); setMsg(await api.commit(data.dir, 'user-edit: 저자 검토·수정 (StoryWeave 앱)')); setTimeout(() => setMsg(''), 6000) }
+  const run = async () => { setLog(['다음 단계를 확인합니다…']); await api.run(data.dir, '/storyweave-editor:sw-edit 지금 상태를 알려 주고, 다음 할 일을 한 문단으로 설명해 줘. 파일은 고치지 마.', l => setLog(x => [...(x || []), l])) }
+
+  return <div class="ms">
+    <header class="top">
+      <button class="btn sm" onClick={onBack}>← 원고 목록</button>
+      <div class="title"><small>{data.round?.meta?.round?.label ? data.round.meta.round.label + ' 검토' : '원고'}</small><b>{data.title}</b></div>
+      <div class="prog"><span>꼭 고르실 것 {needDone} / {need.length}</span><div class="bar"><i style={{ width: (need.length ? needDone / need.length * 100 : 0) + '%' }} /></div></div>
+      <span class="grow" />
+      <span class={'save ' + saved}>{saved === 'ok' ? '저장됨' : saved === 'saving' ? '저장 중…' : '고치는 중'}</span>
+      <button class="btn sm" onClick={commit} title="지금까지의 수정과 선택을 이력에 남깁니다">저장 지점 만들기</button>
+      {api.electron && <button class="btn sm pri" onClick={run}>다음 할 일</button>}
+    </header>
+    {msg && <div class="banner">{msg}</div>}
+    <div class="cols">
+      <nav class="outline" aria-label="목차">
+        {heads.map((x, i) => { const next = heads.slice(i + 1).find(y => y.level <= x.level)?.line ?? 1e9; const n = x.level <= 2 ? countBy(x.line, next) : 0
+          return <button class={`ol l${x.level}${i === curHead ? ' cur' : ''}`} onClick={() => view.current && jumpToLine(view.current, x.line)}><span>{x.text}</span>{!!n && <i>{n}</i>}</button> })}
+      </nav>
+      <main class="paper" ref={host} />
+      <aside class="side" aria-label="검토 항목">
+        <div class="filters">
+          <div class="row">{STAGES.map(s => { const n = anns.filter(a => a.stage === s.id).length; return n ? <button class={'fchip' + (stages.has(s.id) ? ' on' : '')} onClick={() => toggle(s.id)}>{s.label} {n}</button> : null })}</div>
+          <div class="row"><label><input type="checkbox" checked={onlyNeed} onChange={e => setOnlyNeed((e.target as HTMLInputElement).checked)} /> 꼭 확인만</label>
+            <label><input type="checkbox" checked={onlyTodo} onChange={e => setOnlyTodo((e.target as HTMLInputElement).checked)} /> 남은 것만</label><span class="grow" /><span class="mute sm">{sorted.length}건</span></div>
+        </div>
+        <div class="cards" onMouseEnter={() => { sideHover.current = true }} onMouseLeave={() => { sideHover.current = false }}>
+          {!!loose.length && <Fragment><div class="sec">원고 전체에 대한 질문 · 위치 없는 항목</div>{loose.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={false} onPick={() => setSel(a.id)} onSave={(c, t) => save(a, c, t)} />)}<div class="sec">원고 순서대로</div></Fragment>}
+          {placed.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={a.id === hereId} onPick={() => pick(a)} onSave={(c, t) => save(a, c, t)} />)}
+          {!sorted.length && <p class="mute pad">이 조건에 맞는 항목이 없습니다.</p>}
+        </div>
+      </aside>
+    </div>
+    {log && <div class="log"><div class="row"><b>다음 할 일</b><span class="grow" /><button class="btn sm" onClick={() => setLog(null)}>닫기</button></div><pre>{log.join('\n')}</pre></div>}
+  </div>
+}
+
+function App() {
+  const [data, setData] = useState<MsData | null>(null)
+  const [err, setErr] = useState('')
+  const open = (dir: string) => api.open(dir).then(setData).catch(e => setErr('원고를 열지 못했습니다: ' + (e?.message || e)))
+  if (data) return <Manuscript data={data} onBack={() => setData(null)} />
+  return <Fragment>{err && <div class="banner">{err}</div>}<Home onOpen={open} /></Fragment>
+}
+render(<App />, document.getElementById('app')!)

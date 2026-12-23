@@ -1,0 +1,86 @@
+// StoryWeave — Electron 메인 프로세스: 원고 폴더 읽기·쓰기, Git 저장 지점, 스킬 실행
+const { app, BrowserWindow, ipcMain, dialog } = require('electron')
+const fs = require('node:fs'), path = require('node:path')
+const { execFile } = require('node:child_process')
+const { runAgent } = require('./agent.cjs')
+
+const cfgPath = () => path.join(app.getPath('userData'), 'config.json')
+const loadCfg = () => { try { return JSON.parse(fs.readFileSync(cfgPath(), 'utf8')) } catch { return { roots: [], pluginPath: '' } } }
+const saveCfg = c => { fs.mkdirSync(path.dirname(cfgPath()), { recursive: true }); fs.writeFileSync(cfgPath(), JSON.stringify(c, null, 1)) }
+const readJson = (p, d = null) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')) } catch { return d } }
+const isMs = d => fs.existsSync(path.join(d, 'manuscript.md'))
+
+// 등록한 폴더가 원고 폴더이거나, 그 아래(또는 manuscripts/ 아래)에 원고 폴더가 있으면 찾는다
+function findManuscripts(root) {
+  if (!fs.existsSync(root)) return [{ dir: root, title: path.basename(root), author: '', round: '', missing: true }]
+  const dirs = isMs(root) ? [root] : []
+  if (!dirs.length) for (const base of [root, path.join(root, 'manuscripts')]) {
+    if (!fs.existsSync(base)) continue
+    for (const n of fs.readdirSync(base)) { const d = path.join(base, n); try { if (fs.statSync(d).isDirectory() && isMs(d)) dirs.push(d) } catch {} }
+  }
+  return dirs.map(dir => {
+    const m = readJson(path.join(dir, 'manifest.json'), {}), s = readJson(path.join(dir, 'portal', 'state.json'), {})
+    return { dir, title: m.title || path.basename(dir), author: m.author || '', round: (s.round && s.round.label) || '' }
+  })
+}
+const list = () => loadCfg().roots.flatMap(findManuscripts)
+const known = dir => list().some(m => m.dir === dir)          // 등록된 원고 폴더 밖은 건드리지 않는다
+const guard = dir => { if (!known(dir)) throw new Error('등록되지 않은 원고 폴더입니다.'); return dir }
+const inside = (dir, rel) => { const p = path.resolve(dir, rel); if (!p.startsWith(path.resolve(dir) + path.sep)) throw new Error('원고 폴더 밖의 파일입니다.'); return p }
+const git = (dir, args) => new Promise(res => execFile('git', ['-C', dir, ...args], { maxBuffer: 1 << 24 }, (e, out, err) => res({ ok: !e, out: (out || '').trim(), err: (err || '').trim() })))
+
+const H = {
+  list,
+  async addRoot() {
+    const r = await dialog.showOpenDialog({ title: '원고 폴더 고르기', properties: ['openDirectory'] })
+    if (!r.canceled && r.filePaths[0]) { const c = loadCfg(); if (!c.roots.includes(r.filePaths[0])) c.roots.push(r.filePaths[0]); saveCfg(c) }
+    return list()
+  },
+  open(dir) {
+    guard(dir)
+    const m = readJson(path.join(dir, 'manifest.json'), {}), s = readJson(path.join(dir, 'portal', 'state.json'), {})
+    const round = readJson(path.join(dir, 'portal', 'build', 'round.json'))
+    const roundId = (round && round.meta && round.meta.round && round.meta.round.id) || (s.round && s.round.id) || 'r1'
+    const dec = readJson(path.join(dir, 'portal', 'rounds', roundId, 'decisions.local.json'), [])
+    return { dir, title: m.title || path.basename(dir), author: m.author || '', text: fs.readFileSync(path.join(dir, 'manuscript.md'), 'utf8'), round, roundId,
+             decisions: Object.fromEntries((Array.isArray(dec) ? dec : []).map(d => [d.item, d])) }
+  },
+  saveText(dir, text) { guard(dir); const p = path.join(dir, 'manuscript.md'); fs.writeFileSync(p + '.tmp', text); fs.renameSync(p + '.tmp', p) },
+  saveDecisions(dir, roundId, map) {
+    guard(dir); const d = inside(dir, path.join('portal', 'rounds', String(roundId).replace(/[^\w-]/g, '_')))
+    fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'decisions.local.json'), JSON.stringify(Object.values(map), null, 1))
+  },
+  async commit(dir, message) {
+    guard(dir)
+    if (!(await git(dir, ['rev-parse', '--is-inside-work-tree'])).ok) return '이 원고 폴더는 아직 이력 관리(Git)가 설정되지 않았습니다.'
+    await git(dir, ['add', '-A', 'manuscript.md', 'portal/rounds'])
+    if ((await git(dir, ['diff', '--cached', '--quiet'])).ok) return '바뀐 내용이 없습니다.'
+    const hasId = (await git(dir, ['config', 'user.email'])).out
+    const r = await git(dir, [...(hasId ? [] : ['-c', 'user.name=StoryWeave', '-c', 'user.email=storyweave@localhost']), 'commit', '-m', message])
+    return r.ok ? '저장 지점을 만들었습니다.' : '저장 지점을 만들지 못했습니다: ' + (r.err || r.out)
+  },
+  asset(dir, rel) {
+    guard(dir); const p = inside(dir, rel)
+    const mime = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }[path.extname(p).toLowerCase()]
+    if (!mime) throw new Error('그림 파일이 아닙니다.')
+    return `data:${mime};base64,` + fs.readFileSync(p).toString('base64')
+  },
+  async run(dir, prompt, e) {
+    guard(dir); const c = loadCfg()
+    const plugin = c.pluginPath || path.resolve(__dirname, '..', '..', 'kstory-claude-marketplace', 'plugins', 'storyweave-editor')
+    await runAgent({ dir, prompt, plugin }, line => e.sender.send('sw:runLog', line))
+  },
+}
+for (const [k, fn] of Object.entries(H)) ipcMain.handle('sw:' + k, (e, ...a) => fn(...a, e))
+
+function createWindow() {
+  const w = new BrowserWindow({ width: 1480, height: 940, minWidth: 980, minHeight: 640, title: 'StoryWeave',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } })
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  if (process.env.SW_DEV) w.loadURL('http://localhost:5173'); else w.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
+}
+app.whenReady().then(() => {
+  if (process.env.SW_ROOT) { const c = loadCfg(); if (!c.roots.includes(process.env.SW_ROOT)) { c.roots.push(process.env.SW_ROOT); saveCfg(c) } }
+  createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow() })
+})
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
