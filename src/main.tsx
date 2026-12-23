@@ -88,7 +88,13 @@ function Who({ me, onSet }: { me: Me | null; onSet: (m: Me) => void }) {
 function Home({ onOpen }: { onOpen: (dir: string) => void }) {
   const [list, setList] = useState<MsInfo[] | null>(null)
   const [me, setMe] = useState<Me | null>(null)
-  useEffect(() => { api.list().then(setList); api.info().then(i => setMe(i.me)) }, [])
+  useEffect(() => {
+    let alive = true
+    // 목록을 먼저 보여 주고, 원고마다 상대가 올린 것(도움 요청 등)을 받아 온 뒤 다시 그린다
+    const refresh = async () => { const l = await api.list(); if (!alive) return; setList(l); await Promise.all(l.filter(m => !m.missing && !m.locked).map(m => api.sync(m.dir).catch(() => null))); if (alive) setList(await api.list()) }
+    refresh(); api.info().then(i => setMe(i.me)); const t = setInterval(refresh, 60000)
+    return () => { alive = false; clearInterval(t) }
+  }, [])
   return <div class="home">
     <header><div class="logo">StoryWeave</div><span class="grow" /><Who me={me} onSet={setMe} />{api.electron && <button class="btn" onClick={() => api.addRoot().then(setList)}>원고 폴더 추가</button>}</header>
     {me && !me.name && <p class="banner" style={{ borderRadius: '10px', border: 0 }}>먼저 위에서 이름과 역할을 알려 주세요. 함께 작업할 때 누가 무엇을 했는지 표시하는 데 씁니다.</p>}
