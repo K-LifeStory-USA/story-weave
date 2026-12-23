@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron')
 const fs = require('node:fs'), path = require('node:path')
 const { execFile } = require('node:child_process')
 const { runAgent } = require('./agent.cjs')
+const makeNext = require('./next.cjs')
 
 const cfgPath = () => path.join(app.getPath('userData'), 'config.json')
 const loadCfg = () => { try { return JSON.parse(fs.readFileSync(cfgPath(), 'utf8')) } catch { return { roots: [], pluginPath: '' } } }
@@ -76,12 +77,19 @@ const H = {
     if (!mime) throw new Error('그림 파일이 아닙니다.')
     return `data:${mime};base64,` + fs.readFileSync(p).toString('base64')
   },
-  async run(dir, prompt, e) {
-    guard(dir); const c = loadCfg()
-    const plugin = c.pluginPath || path.resolve(__dirname, '..', '..', 'kstory-claude-marketplace', 'plugins', 'storyweave-editor')
-    await runAgent({ dir, prompt, plugin }, line => e.sender.send('sw:runLog', line))
+  async run(dir, prompt, e) {          // 편집자용 상태 점검(읽기 전용)
+    guard(dir)
+    const r = await runAgent({ cwd: dir, prompt, plugin: pluginPath(), mode: 'read' }, ev => { if (ev.line) e.sender.send('sw:runLog', ev.line) })
+    if (r.error) e.sender.send('sw:runLog', r.error)
   },
+  nextStatus: dir => next.status(guard(dir)),
+  nextStart: (dir, e) => next.start(guard(dir), ev => e.sender.send('sw:nextLog', ev)),
+  nextStop: dir => next.stop(guard(dir)),
+  nextAccept: dir => next.accept(guard(dir)),
+  nextDiscard: dir => next.discard(guard(dir)),
 }
+const pluginPath = () => loadCfg().pluginPath || process.env.SW_PLUGIN || path.resolve(__dirname, '..', '..', 'kstory-claude-marketplace', 'plugins', 'storyweave-editor')
+const next = makeNext({ userData: () => app.getPath('userData'), pluginPath, commitMain: dir => H.commit(dir, 'user-edit: 저자 검토·수정 (자동 기록)') })
 for (const [k, fn] of Object.entries(H)) ipcMain.handle('sw:' + k, (e, ...a) => fn(...a, e))
 
 function createWindow() {

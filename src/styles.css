@@ -123,3 +123,21 @@ button{cursor:pointer}
 @media (max-width:1100px){.cols{grid-template-columns:0 minmax(0,1fr) 340px}.outline{display:none}}
 /* 한국어 줄바꿈: 낱말 중간에서 끊지 않는다 */
 .paper .cm-content,.paper .cm-line{word-break:keep-all;overflow-wrap:break-word}
+
+/* 다음 편집본: 진행·확인 */
+.sheet{position:fixed;inset:0;z-index:40;background:color-mix(in srgb,var(--bg) 82%,transparent);display:flex;align-items:flex-start;justify-content:center;padding:48px 20px;overflow-y:auto}
+.sheetin{width:min(620px,100%);display:grid;gap:14px;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.22);padding:24px 26px}
+.sheetin.wide{width:min(900px,100%)}
+.sheetin h2{margin:0;font-size:20px}.sheetin p{margin:0}
+.steps{margin:0;padding-left:22px;display:grid;gap:6px;font-size:15px}
+.steps li.done{color:var(--sub)}.steps li.done::marker{content:"✓  ";color:var(--ok)}.steps li.cur{font-weight:700;color:var(--acc)}
+.detail{margin:0;max-height:240px;overflow:auto;white-space:pre-wrap;font:12px/1.6 ui-monospace,Menlo,monospace;color:var(--sub);background:var(--soft);border-radius:8px;padding:10px 12px}
+.sum{white-space:pre-wrap;font-size:15px;line-height:1.75;background:var(--accbg);border-radius:10px;padding:12px 16px}
+.dlist{display:grid;gap:10px;max-height:52vh;overflow-y:auto;padding-right:4px}
+.dpair{display:grid;gap:4px;border:1px solid var(--line2);border-radius:10px;padding:10px 14px}
+.dl{justify-self:start;font-size:11px;font-weight:700;padding:1px 7px;border-radius:5px;background:var(--soft);color:var(--sub)}.dl.add{background:var(--okbg);color:var(--ok)}.dl.del{background:var(--nobg);color:var(--no)}
+.dp{font:15px/1.8 var(--text);white-space:pre-wrap}
+.dp mark{background:transparent;color:inherit;font-weight:700}
+.bf2{color:var(--sub)}.bf2 mark{color:var(--no);text-decoration:line-through;background:var(--nobg)}
+.af2 mark{color:var(--ok);background:var(--okbg)}
+.foot{border-top:1px solid var(--line2);padding-top:14px}

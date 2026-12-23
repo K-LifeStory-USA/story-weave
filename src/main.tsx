@@ -1,7 +1,7 @@
 import { h, render, Fragment } from 'preact'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'preact/hooks'
 import type { EditorView } from '@codemirror/view'
-import { api, MsData, MsInfo } from './api'
+import { api, MsData, MsInfo, Draft, Hunk } from './api'
 import { Ann, Decision, STAGES, buildAnns, decided, outline } from './model'
 import { createEditor, setAnns, annPositions, jumpTo, jumpToLine } from './editor'
 import './styles.css'
@@ -77,8 +77,47 @@ function Card({ a, d, sel, here, onPick, onSave }: { a: Ann; d?: Decision; sel: 
   </article>
 }
 
+/* ---------- 다음 편집본: 만드는 중 / 바뀐 곳 확인 ---------- */
+const plain = (s: string) => s.replace(/\\(?=[\[\]])|\*\*|<\/?b>|\[\^\w+\]/g, '').replace(/^#{1,6}\s+/, '')
+function DiffPair({ hunk }: { hunk: Hunk }) {
+  const a = hunk.before.map(plain).join('\n'), b = hunk.after.map(plain).join('\n')
+  let p = 0; while (p < a.length && p < b.length && a[p] === b[p]) p++
+  let s = 0; while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++
+  const cut = (t: string, cls: string) => { const mid = t.slice(p, t.length - s); const pre = t.slice(Math.max(0, p - 60), p), post = t.slice(t.length - s, t.length - s + 60)
+    return <p class={'dp ' + cls}>{p > 60 ? '…' : ''}{pre}<mark>{mid}</mark>{post}{s > 60 ? '…' : ''}</p> }
+  if (!a) return <div class="dpair"><span class="dl add">새로 넣음</span><p class="dp af2">{b.length > 600 ? b.slice(0, 600) + '…' : b}</p></div>
+  if (!b) return <div class="dpair"><span class="dl del">뺌</span><p class="dp bf2">{a.length > 600 ? a.slice(0, 600) + '…' : a}</p></div>
+  return <div class="dpair"><span class="dl">고침</span>{cut(a, 'bf2')}{cut(b, 'af2')}</div>
+}
+function Working({ steps, lines, onStop }: { steps: string[]; lines: string[]; onStop: () => void }) {
+  const [more, setMore] = useState(false)
+  return <div class="sheet" key="working" role="dialog" aria-label="다음 편집본 만드는 중"><div class="sheetin">
+    <h2>다음 편집본을 만들고 있습니다</h2>
+    <p class="mute">고르신 내용대로 원고를 고치고 다음에 확인하실 항목을 준비합니다. 몇 분에서 십여 분 걸릴 수 있습니다. 이 창을 열어 두세요.</p>
+    <ol class="steps">{steps.map((s, i) => <li class={i === steps.length - 1 ? 'cur' : 'done'}>{s}{i === steps.length - 1 ? '…' : ''}</li>)}</ol>
+    <div class="row"><button class="btn sm" onClick={() => setMore(!more)}>{more ? '자세한 기록 숨기기' : '자세한 기록 보기'}</button><span class="grow" /><button class="btn sm no" onClick={onStop}>멈추기</button></div>
+    {more && <pre class="detail">{lines.join('\n')}</pre>}
+  </div></div>
+}
+function Review({ d, busy, onAccept, onDiscard }: { d: Draft; busy: boolean; onAccept: () => void; onDiscard: () => void }) {
+  const [sure, setSure] = useState(false)
+  return <div class="sheet" key="review" role="dialog" aria-label="새 편집본 확인"><div class="sheetin wide">
+    <h2>새 편집본이 준비됐습니다</h2>
+    {d.summary && <div class="sum">{d.summary}</div>}
+    <b class="sec">원고에서 바뀐 곳 {d.total}곳</b>
+    {!d.total && <p class="mute">원고 본문은 바뀌지 않았습니다. 다음에 확인하실 항목만 새로 준비했습니다.</p>}
+    <div class="dlist">{d.hunks.map(x => <DiffPair hunk={x} />)}{d.total > d.hunks.length && <p class="mute">… 외 {d.total - d.hunks.length}곳</p>}</div>
+    <div class="row foot">
+      <span class="mute sm grow">받아들이면 이 편집본으로 다음 검토가 시작됩니다. 버리면 원고는 지금 그대로 남습니다.</span>
+      {sure ? <Fragment><span class="warn">정말 버릴까요?</span><button class="btn sm" disabled={busy} onClick={() => setSure(false)}>아니요</button><button class="btn sm no on" disabled={busy} onClick={onDiscard}>버리기</button></Fragment>
+        : <button class="btn" disabled={busy} onClick={() => setSure(true)}>버리고 원래대로</button>}
+      <button class="btn pri" disabled={busy} onClick={onAccept}>이 편집본으로 진행</button>
+    </div>
+  </div></div>
+}
+
 /* ---------- 원고 화면 ---------- */
-function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
+function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => void; onReload: () => void }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const anns = useMemo(() => buildAnns(data.round), [data])
@@ -96,6 +135,10 @@ function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
   const [ask, setAsk] = useState(false)
   const [editor, setEditor] = useState(false)
   const hist = useRef<any>(null)
+  const [work, setWork] = useState<{ steps: string[]; lines: string[] } | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { api.nextStatus(data.dir).then(s => { if (s.state === 'pending' && s.draft) setDraft(s.draft) }) }, [data])
   useEffect(() => { api.info().then(i => setEditor(i.editor)) }, [])
   const [log, setLog] = useState<string[] | null>(null)
   const timer = useRef<any>(null)
@@ -149,6 +192,16 @@ function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
   useEffect(() => { if (first.current) { first.current = false; return } clearTimeout(hist.current); hist.current = setTimeout(record, 45000); return () => clearTimeout(hist.current) }, [text, dec])
   const back = async () => { clearTimeout(timer.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text); await record(); onBack() }
   const left = need.length - needDone
+  const makeNext = async () => {
+    clearTimeout(timer.current); clearTimeout(hist.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text)
+    setWork({ steps: ['준비하는 중'], lines: [] })
+    const r = await api.nextStart(data.dir, e => setWork(w => w && ({ steps: e.step && w.steps[w.steps.length - 1] !== e.step ? [...w.steps, e.step] : w.steps, lines: e.line ? [...w.lines, e.line].slice(-400) : w.lines })))
+    setWork(null)
+    if (!r.ok) { setMsg(r.error || '만들지 못했습니다.'); return }
+    const s = await api.nextStatus(data.dir); if (s.draft) setDraft(s.draft)
+  }
+  const accept = async () => { setBusy(true); const e = await api.nextAccept(data.dir); setBusy(false); if (e) { setMsg(e); return } setDraft(null); onReload() }
+  const discard = async () => { setBusy(true); await api.nextDiscard(data.dir); setBusy(false); setDraft(null) }
   const finish = async () => {
     if (left > 0 && !ask) { setAsk(true); return }
     setAsk(false); await api.saveText(data.dir, text)
@@ -167,13 +220,14 @@ function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
       {editor && <button class="btn sm" onClick={run} title="편집자용: 스킬 실행기 점검">상태 점검</button>}
     </header>
     <div class="next" key="next">
-      {submitted ? <Fragment><span class="ok">✓</span><span><b>{new Date(submitted.at).toLocaleDateString('ko-KR')}에 검토를 마치셨습니다.</b> 더 고치거나 고르셔도 됩니다. 바뀐 내용은 계속 저장됩니다.</span></Fragment>
+      {submitted ? <Fragment><span class="ok">✓</span><span><b>{new Date(submitted.at).toLocaleDateString('ko-KR')}에 검토를 마치셨습니다.</b> 더 고치거나 고르셔도 됩니다. 준비되시면 "다음 편집본 만들기"를 눌러 주세요.</span></Fragment>
         : left > 0 ? <span><b>지금 하실 일:</b> 오른쪽의 "꼭 확인" 항목 {left}건을 골라 주세요. 원고는 어디든 눌러서 바로 고치실 수 있습니다.</span>
         : <span><b>꼭 고르실 것을 모두 고르셨습니다.</b> 더 보실 것이 없으면 "검토 마치기"를 눌러 주세요.</span>}
       <span class="grow" />
       {ask && <span class="warn">아직 {left}건이 남아 있습니다. 그래도 마칠까요?</span>}
       {ask && <button class="btn sm" onClick={() => setAsk(false)}>계속 검토</button>}
-      <button class={'btn sm' + (left === 0 || ask ? ' pri' : '')} onClick={finish}>{submitted ? '다시 마치기' : ask ? '그래도 마치기' : '검토 마치기'}</button>
+      {submitted && api.electron && !ask && <button class="btn sm pri" onClick={makeNext} title="고르신 내용대로 원고를 고치고 다음 검토 항목을 만듭니다">다음 편집본 만들기</button>}
+      {!submitted && <button class={'btn sm' + (left === 0 || ask ? ' pri' : '')} onClick={finish}>{ask ? '그래도 마치기' : '검토 마치기'}</button>}
     </div>
     <div class="banner" key="msg" hidden={!msg}>{msg}</div>
     <div class="cols" key="cols">
@@ -195,6 +249,8 @@ function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
         </div>
       </aside>
     </div>
+    {work && <Working steps={work.steps} lines={work.lines} onStop={() => api.nextStop(data.dir)} />}
+    {draft && !work && <Review d={draft} busy={busy} onAccept={accept} onDiscard={discard} />}
     {log && <div class="log" key="log"><div class="row"><b>상태 점검 (편집자용)</b><span class="grow" /><button class="btn sm" onClick={() => setLog(null)}>닫기</button></div><pre>{log.join('\n')}</pre></div>}
   </div>
 }
@@ -202,8 +258,9 @@ function Manuscript({ data, onBack }: { data: MsData; onBack: () => void }) {
 function App() {
   const [data, setData] = useState<MsData | null>(null)
   const [err, setErr] = useState('')
-  const open = (dir: string) => api.open(dir).then(setData).catch(e => setErr('원고를 열지 못했습니다: ' + (e?.message || e)))
-  if (data) return <Manuscript data={data} onBack={() => setData(null)} />
+  const [n, setN] = useState(0)
+  const open = (dir: string) => api.open(dir).then(d => { setData(d); setN(x => x + 1) }).catch(e => setErr('원고를 열지 못했습니다: ' + (e?.message || e)))
+  if (data) return <Manuscript key={n} data={data} onBack={() => setData(null)} onReload={() => open(data.dir)} />
   return <Fragment>{err && <div class="banner">{err}</div>}<Home onOpen={open} /></Fragment>
 }
 render(<App />, document.getElementById('app')!)

@@ -3,6 +3,10 @@ import type { Decision } from './model'
 
 export type MsInfo = { dir: string; title: string; author: string; round: string; missing?: boolean }
 export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision>; submitted?: { at: string } | null }
+export type Hunk = { before: string[]; after: string[] }
+export type Draft = { summary: string; next: string; hunks: Hunk[]; total: number; files: string }
+export type NextStatus = { state: 'none' | 'running' | 'pending'; draft?: Draft }
+export type NextEvent = { step?: string; line?: string }
 export type Api = {
   electron: boolean
   list(): Promise<MsInfo[]>
@@ -15,6 +19,11 @@ export type Api = {
   info(): Promise<{ editor: boolean }>
   asset(dir: string, rel: string): Promise<string>
   run(dir: string, prompt: string, onLog: (line: string) => void): Promise<void>
+  nextStatus(dir: string): Promise<NextStatus>
+  nextStart(dir: string, on: (e: NextEvent) => void): Promise<{ ok: boolean; error?: string }>
+  nextStop(dir: string): Promise<void>
+  nextAccept(dir: string): Promise<string>
+  nextDiscard(dir: string): Promise<string>
 }
 
 const sw = (window as any).sw
@@ -31,6 +40,11 @@ const electronApi: Api = {
   info: () => sw.invoke('info'),
   asset: (dir, rel) => sw.invoke('asset', dir, rel),
   run: async (dir, prompt, onLog) => { const off = sw.on('runLog', onLog); try { await sw.invoke('run', dir, prompt) } finally { off() } },
+  nextStatus: dir => sw.invoke('nextStatus', dir),
+  nextStart: async (dir, on) => { const off = sw.on('nextLog', on); try { return await sw.invoke('nextStart', dir) } finally { off() } },
+  nextStop: dir => sw.invoke('nextStop', dir),
+  nextAccept: dir => sw.invoke('nextAccept', dir),
+  nextDiscard: dir => sw.invoke('nextDiscard', dir),
 }
 
 const j = async (u: string) => { const r = await fetch(u); return r.ok ? r.json() : null }
@@ -51,6 +65,9 @@ const webApi: Api = {
   info: async () => ({ editor: false }),
   asset: async (_d, rel) => '/ms/' + rel,
   run: async (_d, _p, onLog) => { onLog('앱(Electron)에서만 실행됩니다.') },
+  nextStatus: async () => ({ state: 'none' }),
+  nextStart: async () => ({ ok: false, error: '앱에서만 실행됩니다.' }),
+  nextStop: async () => {}, nextAccept: async () => '', nextDiscard: async () => '',
 }
 
 export const api: Api = sw ? electronApi : webApi
