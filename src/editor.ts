@@ -1,5 +1,5 @@
 // 원고 편집기: 파일은 Markdown 원문 그대로, 화면은 책처럼 (Obsidian 라이브 미리보기 방식)
-import { EditorState, StateField, StateEffect, Range, Extension } from '@codemirror/state'
+import { EditorState, StateField, StateEffect, Range, Extension, Compartment } from '@codemirror/state'
 import { EditorView, Decoration, DecorationSet, WidgetType, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
@@ -159,6 +159,10 @@ const previewField = (resolve: (rel: string) => Promise<string>) => StateField.d
   provide: f => EditorView.decorations.from(f),
 })
 
+const ro = new Compartment()
+/** 읽기 전용 전환 (상대가 작업 중일 때) */
+export function setReadOnly(view: EditorView, on: boolean) { view.dispatch({ effects: ro.reconfigure([EditorState.readOnly.of(on), EditorView.editable.of(!on)]) }) }
+
 export type EditorOpts = {
   parent: HTMLElement; text: string
   asset: (rel: string) => Promise<string>
@@ -169,7 +173,7 @@ export type EditorOpts = {
 export function createEditor(o: EditorOpts): EditorView {
   const ext: Extension[] = [
     history(), keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]), search({ top: true }),
-    markdown(), EditorView.lineWrapping, annField, previewField(o.asset),
+    ro.of([]), markdown(), EditorView.lineWrapping, annField, previewField(o.asset),
     EditorView.updateListener.of(u => { if (u.docChanged) o.onChange(u.state.doc.toString()) }),
     EditorView.domEventHandlers({
       click: (e) => { const el = (e.target as HTMLElement).closest('[data-ann]'); if (el) o.onAnnClick(el.getAttribute('data-ann')!) },

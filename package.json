@@ -8,7 +8,8 @@
     "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && SW_DEV=1 electron .\"",
     "web": "vite",
     "build": "tsc --noEmit && vite build",
-    "start": "vite build && electron ."
+    "start": "vite build && electron .",
+    "dev:editor": "SW_DEV=1 SW_PROFILE=editor electron ."
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "latest",

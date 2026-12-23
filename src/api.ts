@@ -1,8 +1,12 @@
 // 화면 ↔ 파일 시스템. Electron에서는 preload의 window.sw, 브라우저(화면 확인용)에서는 /ms/* 읽기 전용.
 import type { Decision } from './model'
 
-export type MsInfo = { dir: string; title: string; author: string; round: string; missing?: boolean; sandbox?: boolean; locked?: boolean }
-export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision>; submitted?: { at: string } | null; sandbox?: boolean }
+export type Me = { name: string; role: 'author' | 'editor' }
+export type Help = { id: string; from: string; at: string; message: string; where: string; status: 'open' | 'answered'; reply: string; replyBy: string; replyAt: string }
+export type Collab = { holder: 'author' | 'editor'; name: string; since: string; help: Help[] }
+export type SyncState = 'ok' | 'ahead' | 'local' | 'offline' | 'conflict' | 'busy'
+export type MsInfo = { helpOpen?: number; dir: string; title: string; author: string; round: string; missing?: boolean; sandbox?: boolean; locked?: boolean }
+export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision>; submitted?: { at: string } | null; sandbox?: boolean; me?: Me; collab?: Collab }
 export type Hunk = { before: string[]; after: string[] }
 export type Draft = { summary: string; next: string; hunks: Hunk[]; total: number; files: string }
 export type NextStatus = { state: 'none' | 'running' | 'pending'; draft?: Draft }
@@ -16,7 +20,14 @@ export type Api = {
   saveDecisions(dir: string, roundId: string, d: Record<string, Decision>): Promise<void>
   commit(dir: string, message: string): Promise<string>
   submit(dir: string, roundId: string, info: { decided: number; total: number }): Promise<{ at: string }>
-  info(): Promise<{ editor: boolean }>
+  info(): Promise<{ editor: boolean; me: Me }>
+  setUser(name: string, role: string): Promise<Me>
+  sync(dir: string): Promise<{ sync: SyncState; changed: boolean; collab: Collab; me: Me }>
+  onSync(fn: (e: { dir: string; sync: SyncState }) => void): () => void
+  take(dir: string): Promise<{ collab?: Collab; error?: string }>
+  give(dir: string): Promise<{ collab?: Collab; error?: string }>
+  help(dir: string, message: string, where: string): Promise<{ collab?: Collab; error?: string }>
+  reply(dir: string, id: string, message: string): Promise<{ collab?: Collab; error?: string }>
   asset(dir: string, rel: string): Promise<string>
   run(dir: string, prompt: string, onLog: (line: string) => void): Promise<void>
   pdfSizes(): Promise<{ id: string; label: string }[]>
@@ -40,6 +51,11 @@ const electronApi: Api = {
   commit: (dir, m) => sw.invoke('commit', dir, m),
   submit: (dir, r, i) => sw.invoke('submit', dir, r, i),
   info: () => sw.invoke('info'),
+  setUser: (n, r) => sw.invoke('setUser', n, r),
+  sync: dir => sw.invoke('sync', dir),
+  onSync: fn => sw.on('syncState', fn),
+  take: dir => sw.invoke('take', dir), give: dir => sw.invoke('give', dir),
+  help: (dir, m, w) => sw.invoke('help', dir, m, w), reply: (dir, id, m) => sw.invoke('reply', dir, id, m),
   asset: (dir, rel) => sw.invoke('asset', dir, rel),
   run: async (dir, prompt, onLog) => { const off = sw.on('runLog', onLog); try { await sw.invoke('run', dir, prompt) } finally { off() } },
   pdfSizes: () => sw.invoke('pdfSizes'),
@@ -66,7 +82,11 @@ const webApi: Api = {
   saveDecisions: async (_d, r, d) => { try { localStorage.setItem('sw-dec-' + r, JSON.stringify(d)) } catch { /* 무시 */ } },
   commit: async () => '',
   submit: async () => ({ at: new Date().toISOString() }),
-  info: async () => ({ editor: false }),
+  info: async () => ({ editor: false, me: { name: '보기', role: 'author' as const } }),
+  setUser: async (n, r) => ({ name: n, role: r === 'editor' ? 'editor' as const : 'author' as const }),
+  sync: async () => ({ sync: 'local' as const, changed: false, collab: { holder: 'author' as const, name: '', since: '', help: [] }, me: { name: '보기', role: 'author' as const } }),
+  onSync: () => () => {},
+  take: async () => ({}), give: async () => ({}), help: async () => ({}), reply: async () => ({}),
   asset: async (_d, rel) => '/ms/' + rel,
   run: async (_d, _p, onLog) => { onLog('앱(Electron)에서만 실행됩니다.') },
   pdfSizes: async () => [], exportPdf: async () => '',

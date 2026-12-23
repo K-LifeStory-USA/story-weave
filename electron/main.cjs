@@ -5,9 +5,13 @@ const fs = require('node:fs'), path = require('node:path')
 const { execFile } = require('node:child_process')
 const { runAgent } = require('./agent.cjs')
 const makeNext = require('./next.cjs')
+const makeSync = require('./sync.cjs')
+// 한 컴퓨터에서 저자·편집자 두 역할을 시험할 때: SW_PROFILE=editor 로 설정·등록 원고를 따로 둔다
+if (process.env.SW_PROFILE) app.setPath('userData', path.join(app.getPath('appData'), 'story-weave-' + process.env.SW_PROFILE.replace(/[^\w-]/g, '')))
 
 const cfgPath = () => path.join(app.getPath('userData'), 'config.json')
-const loadCfg = () => { try { return JSON.parse(fs.readFileSync(cfgPath(), 'utf8')) } catch { return { roots: [], pluginPath: '' } } }
+const loadCfg = () => { try { return { roots: [], ...JSON.parse(fs.readFileSync(cfgPath(), 'utf8')) } } catch { return { roots: [], pluginPath: '' } } }
+const me = () => { const u = loadCfg().user || {}; return { name: u.name || '', role: u.role === 'editor' ? 'editor' : 'author' } }
 const saveCfg = c => { fs.mkdirSync(path.dirname(cfgPath()), { recursive: true }); fs.writeFileSync(cfgPath(), JSON.stringify(c, null, 1)) }
 const readJson = (p, d = null) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')) } catch { return d } }
 const isMs = d => fs.existsSync(path.join(d, 'manuscript.md'))
@@ -23,8 +27,9 @@ function findManuscripts(root) {
   return dirs.map(dir => {
     const m = readJson(path.join(dir, 'manifest.json'), {}), s = readJson(path.join(dir, 'portal', 'state.json'), {})
     const sandbox = !!m.sandbox
+    const helpOpen = (readJson(path.join(dir, 'collab', 'help.json'), []) || []).filter(h => h.status === 'open').length
     // 개발 실행(npm run dev)에서는 시험용 원고만 연다. 진짜 원고를 열려면 SW_REAL=1
-    return { dir, title: m.title || path.basename(dir), author: m.author || '', round: (s.round && s.round.label) || '', sandbox, locked: DEV && !sandbox && !process.env.SW_REAL }
+    return { dir, title: m.title || path.basename(dir), author: m.author || '', round: (s.round && s.round.label) || '', sandbox, helpOpen, locked: DEV && !sandbox && !process.env.SW_REAL }
   })
 }
 const DEV = !!process.env.SW_DEV
@@ -51,7 +56,7 @@ const H = {
     const round = readJson(path.join(dir, 'portal', 'build', 'round.json'))
     const roundId = (round && round.meta && round.meta.round && round.meta.round.id) || (s.round && s.round.id) || 'r1'
     const dec = readJson(path.join(dir, 'portal', 'rounds', roundId, 'decisions.local.json'), [])
-    return { dir, title: m.title || path.basename(dir), author: m.author || '', sandbox: !!m.sandbox, text: fs.readFileSync(path.join(dir, 'manuscript.md'), 'utf8'), round, roundId,
+    return { dir, title: m.title || path.basename(dir), author: m.author || '', sandbox: !!m.sandbox, me: me(), collab: sync.collab(dir), text: fs.readFileSync(path.join(dir, 'manuscript.md'), 'utf8'), round, roundId,
              decisions: Object.fromEntries((Array.isArray(dec) ? dec : []).map(d => [d.item, d])),
              submitted: readJson(path.join(dir, 'portal', 'rounds', roundId, 'submitted.json')) }
   },
@@ -60,14 +65,19 @@ const H = {
     guard(dir); const d = inside(dir, path.join('portal', 'rounds', String(roundId).replace(/[^\w-]/g, '_')))
     fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'decisions.local.json'), JSON.stringify(Object.values(map), null, 1))
   },
-  async commit(dir, message) {
+  async commit(dir, message, quiet) {
     guard(dir)
     if (!(await git(dir, ['rev-parse', '--is-inside-work-tree'])).ok) return '이 원고 폴더는 아직 이력 관리(Git)가 설정되지 않았습니다.'
-    await git(dir, ['add', '-A', 'manuscript.md', 'portal/rounds'])
+    // 검토 데이터(portal/build)도 함께 주고받는다: 예전 원고 폴더의 제외 설정을 푼다
+    const gi = path.join(dir, '.gitignore')
+    if (fs.existsSync(gi) && /^portal\/build\/?$/m.test(fs.readFileSync(gi, 'utf8'))) fs.writeFileSync(gi, fs.readFileSync(gi, 'utf8').replace(/^portal\/build\/?\n?/m, ''))
+    for (const p of ['manuscript.md', 'portal/rounds', 'portal/build', 'collab', '.gitignore']) if (fs.existsSync(path.join(dir, p))) await git(dir, ['add', '-A', p])
     if ((await git(dir, ['diff', '--cached', '--quiet'])).ok) return ''
-    const hasId = (await git(dir, ['config', 'user.email'])).out
-    const r = await git(dir, [...(hasId ? [] : ['-c', 'user.name=StoryWeave', '-c', 'user.email=storyweave@localhost']), 'commit', '-m', message])
-    return r.ok ? '' : '이력에 기록하지 못했습니다: ' + (r.err || r.out)
+    const email = (await git(dir, ['config', 'user.email'])).out || 'storyweave@localhost'
+    const r = await git(dir, ['-c', 'user.name=' + (me().name || 'StoryWeave'), '-c', 'user.email=' + email, 'commit', '-m', message])
+    if (!r.ok) return '이력에 기록하지 못했습니다: ' + (r.err || r.out)
+    if (!quiet) sync.push(dir).then(p => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('sw:syncState', { dir, sync: p.state }) })
+    return ''
   },
   // 저자가 "검토 마치기"를 누름: 회차 폴더에 기록하고 이력에 남긴다
   async submit(dir, roundId, info) {
@@ -78,7 +88,13 @@ const H = {
     await H.commit(dir, `user-edit: 저자 ${rid} 검토 마침 (꼭 고를 것 ${info.decided}/${info.total})`)
     return rec
   },
-  info: () => ({ editor: !!process.env.SW_EDITOR }),
+  info: () => ({ editor: !!process.env.SW_EDITOR, me: me() }),
+  setUser(name, role) { const c = loadCfg(); c.user = { name: String(name).trim().slice(0, 40), role: role === 'editor' ? 'editor' : 'author' }; saveCfg(c); return me() },
+  sync: dir => sync.tick(guard(dir)),
+  take: dir => sync.take(guard(dir)),
+  give: dir => sync.give(guard(dir)),
+  help: (dir, message, where) => sync.help(guard(dir), message, where),
+  reply: (dir, id, message) => sync.reply(guard(dir), id, message),
   asset(dir, rel) {
     guard(dir); const p = inside(dir, rel)
     const mime = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }[path.extname(p).toLowerCase()]
@@ -106,12 +122,14 @@ const H = {
   nextStatus: dir => next.status(guard(dir)),
   nextStart: (dir, e) => next.start(guard(dir), ev => e.sender.send('sw:nextLog', ev)),
   nextStop: dir => next.stop(guard(dir)),
-  nextAccept: dir => next.accept(guard(dir)),
+  nextAccept: async dir => { const e = await next.accept(guard(dir)); if (!e) await sync.push(dir); return e },
   nextDiscard: dir => next.discard(guard(dir)),
 }
 const pluginPath = () => loadCfg().pluginPath || process.env.SW_PLUGIN || path.resolve(__dirname, '..', '..', 'kstory-claude-marketplace', 'plugins', 'storyweave-editor')
+const sync = makeSync({ git, me, commit: (dir, m) => H.commit(dir, m, true) })
 const next = makeNext({ userData: () => app.getPath('userData'), pluginPath, commitMain: dir => H.commit(dir, 'user-edit: 저자 검토·수정 (자동 기록)') })
-for (const [k, fn] of Object.entries(H)) ipcMain.handle('sw:' + k, (e, ...a) => fn(...a, e))
+const WITH_EVENT = new Set(['run', 'nextStart'])
+for (const [k, fn] of Object.entries(H)) ipcMain.handle('sw:' + k, (e, ...a) => WITH_EVENT.has(k) ? fn(...a, e) : fn(...a))
 
 function createWindow() {
   const w = new BrowserWindow({ width: 1480, height: 940, minWidth: 980, minHeight: 640, title: 'StoryWeave',
@@ -120,7 +138,7 @@ function createWindow() {
   if (process.env.SW_DEV) w.loadURL('http://localhost:5173'); else w.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
 }
 app.whenReady().then(() => {
-  const auto = [process.env.SW_ROOT, DEV && path.resolve(__dirname, '..', '..', 'sandbox-manuscript')].filter(p => p && fs.existsSync(p))
+  const auto = [process.env.SW_ROOT, DEV && path.resolve(__dirname, '..', '..', 'sandbox-manuscript' + (process.env.SW_PROFILE ? '-' + process.env.SW_PROFILE : ''))].filter(p => p && fs.existsSync(p))
   if (auto.length) { const c = loadCfg(); for (const p of auto) if (!c.roots.includes(p)) c.roots.push(p); saveCfg(c) }
   createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow() })
 })

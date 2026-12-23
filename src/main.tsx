@@ -1,9 +1,9 @@
 import { h, render, Fragment } from 'preact'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'preact/hooks'
 import type { EditorView } from '@codemirror/view'
-import { api, MsData, MsInfo, Draft, Hunk } from './api'
+import { api, MsData, MsInfo, Draft, Hunk, Me, Collab, SyncState, Help } from './api'
 import { Ann, Decision, STAGES, buildAnns, decided, outline, locate } from './model'
-import { createEditor, setAnns, annPositions, jumpTo, jumpToLine } from './editor'
+import { createEditor, setAnns, annPositions, jumpTo, jumpToLine, setReadOnly } from './editor'
 import './styles.css'
 import '@fontsource/noto-serif-kr/400.css'
 import '@fontsource/noto-serif-kr/700.css'
@@ -69,22 +69,39 @@ function PdfMenu({ dir, flush, onDone }: { dir: string; flush: () => Promise<voi
 }
 
 /* ---------- 첫 화면: 원고 목록 ---------- */
+const ROLE = { author: '저자', editor: '편집자' }
+function Who({ me, onSet }: { me: Me | null; onSet: (m: Me) => void }) {
+  const [edit, setEdit] = useState(false); const [name, setName] = useState(me?.name || ''); const [role, setRole] = useState<string>(me?.role || 'author')
+  useEffect(() => { if (me) { setName(me.name); setRole(me.role) } }, [me])
+  if (!me) return null
+  if (me.name && !edit) return <button class="btn sm" onClick={() => setEdit(true)} title="이름과 역할 바꾸기">{me.name} · {ROLE[me.role]}</button>
+  return <form class="who" onSubmit={e => { e.preventDefault(); if (name.trim()) api.setUser(name, role).then(m => { onSet(m); setEdit(false) }) }}>
+    <b>누가 쓰시나요?</b>
+    <input placeholder="이름" value={name} onInput={e => setName((e.target as HTMLInputElement).value)} />
+    <label><input type="radio" name="role" checked={role === 'author'} onChange={() => setRole('author')} /> 저자</label>
+    <label><input type="radio" name="role" checked={role === 'editor'} onChange={() => setRole('editor')} /> 편집자</label>
+    <button class="btn sm pri" type="submit">확인</button>
+  </form>
+}
 function Home({ onOpen }: { onOpen: (dir: string) => void }) {
   const [list, setList] = useState<MsInfo[] | null>(null)
-  useEffect(() => { api.list().then(setList) }, [])
+  const [me, setMe] = useState<Me | null>(null)
+  useEffect(() => { api.list().then(setList); api.info().then(i => setMe(i.me)) }, [])
   return <div class="home">
-    <header><div class="logo">StoryWeave</div><span class="grow" />{api.electron && <button class="btn" onClick={() => api.addRoot().then(setList)}>원고 폴더 추가</button>}</header>
+    <header><div class="logo">StoryWeave</div><span class="grow" /><Who me={me} onSet={setMe} />{api.electron && <button class="btn" onClick={() => api.addRoot().then(setList)}>원고 폴더 추가</button>}</header>
+    {me && !me.name && <p class="banner" style={{ borderRadius: '10px', border: 0 }}>먼저 위에서 이름과 역할을 알려 주세요. 함께 작업할 때 누가 무엇을 했는지 표시하는 데 씁니다.</p>}
     <h1>원고</h1>
     {list === null ? <p class="mute">불러오는 중…</p> : !list.length ? <p class="mute">아직 등록된 원고가 없습니다. "원고 폴더 추가"로 원고가 있는 폴더를 골라 주세요.</p> :
-      <div class="mslist">{list.map(m => <button class={'mscard' + (m.sandbox ? ' sb' : '')} disabled={m.missing || m.locked} onClick={() => onOpen(m.dir)}>
+      <div class="mslist">{list.map(m => <button class={'mscard' + (m.sandbox ? ' sb' : '')} disabled={m.missing || m.locked || !me?.name} onClick={() => onOpen(m.dir)}>
         <b>{m.title}</b><span>{m.author}</span>
-        <span class="row">{m.sandbox && <span class="chip sbx">시험용</span>}<span class="chip">{m.missing ? '폴더를 찾을 수 없음' : (m.round ? m.round + ' 검토' : '검토 전')}</span>{m.locked && <span class="mute sm">진짜 원고 · 개발 실행에서는 열지 않습니다</span>}</span>
+        <span class="row">{m.sandbox && <span class="chip sbx">시험용</span>}<span class="chip">{m.missing ? '폴더를 찾을 수 없음' : (m.round ? m.round + ' 검토' : '검토 전')}</span>{!!m.helpOpen && <span class="chip sbx">도움 요청 {m.helpOpen}</span>}{m.locked && <span class="mute sm">진짜 원고 · 개발 실행에서는 열지 않습니다</span>}</span>
         <small>{m.dir}</small></button>)}</div>}
+    {!!list?.length && me && !me.name && <span />}
   </div>
 }
 
 /* ---------- 검토 카드 ---------- */
-function Card({ a, d, sel, here, onPick, onSave }: { a: Ann; d?: Decision; sel: boolean; here: boolean; onPick: () => void; onSave: (choice: string | null, text?: string) => void }) {
+function Card({ a, d, sel, here, ro, onPick, onSave }: { a: Ann; d?: Decision; sel: boolean; here: boolean; ro: boolean; onPick: () => void; onSave: (choice: string | null, text?: string) => void }) {
   const [text, setText] = useState(d?.text || '')
   useEffect(() => { setText(d?.text || '') }, [d?.text])
   const st = d?.choice || null
@@ -97,8 +114,8 @@ function Card({ a, d, sel, here, onPick, onSave }: { a: Ann; d?: Decision; sel: 
     {a.body && <div class="body">{a.body}</div>}
     {a.ask && <div class="ask">{a.ask}</div>}
     {!!a.more && <div class="mute sm">같은 수정이 {a.more}곳 더 있습니다</div>}
-    {!!a.opts.length && <div class="row opts">{a.opts.map(o => <button class={`btn sm ${o.tone}${st === o.v ? ' on' : ''}`} onClick={e => { e.stopPropagation(); onSave(st === o.v ? null : o.v, text) }}>{o.label}</button>)}</div>}
-    {showText && <textarea rows={3} value={text} placeholder={a.kind === 'q' ? '답변을 적어 주세요' : '의견이나 고칠 내용을 적어 주세요'} onClick={e => e.stopPropagation()}
+    {!!a.opts.length && <div class="row opts">{a.opts.map(o => <button class={`btn sm ${o.tone}${st === o.v ? ' on' : ''}`} disabled={ro} onClick={e => { e.stopPropagation(); onSave(st === o.v ? null : o.v, text) }}>{o.label}</button>)}</div>}
+    {showText && <textarea rows={3} value={text} placeholder={a.kind === 'q' ? '답변을 적어 주세요' : '의견이나 고칠 내용을 적어 주세요'} readOnly={ro} onClick={e => e.stopPropagation()}
       onInput={e => setText((e.target as HTMLTextAreaElement).value)} onBlur={() => { if (text !== (d?.text || '')) onSave(st, text) }} />}
   </article>
 }
@@ -142,6 +159,28 @@ function Review({ d, busy, onAccept, onDiscard }: { d: Draft; busy: boolean; onA
   </div></div>
 }
 
+/* ---------- 도움 요청 ---------- */
+function HelpButton({ where, waiting, onSend }: { where: string; waiting: boolean; onSend: (m: string, where: string) => void }) {
+  const [open, setOpen] = useState(false); const [m, setM] = useState('')
+  return <div class="look">
+    <button class={'btn sm' + (waiting ? ' ed on' : '')} aria-expanded={open} onClick={() => setOpen(!open)}>{waiting ? '도움 요청함' : '도움 요청'}</button>
+    {open && <div class="pop" role="dialog" aria-label="도움 요청">
+      <b>편집자에게 도움 요청</b>
+      <span class="mute sm">막힌 곳이나 궁금한 점을 적어 주세요. 편집자가 같은 원고를 열어 보고 답합니다.{where ? ' 지금 보시는 곳(' + where + ')도 함께 전달됩니다.' : ''}</span>
+      <textarea rows={4} value={m} placeholder="예: 3장의 새 절이 마음에 들지 않는데 어떻게 고쳐 달라고 해야 할지 모르겠어요." onInput={e => setM((e.target as HTMLTextAreaElement).value)} />
+      <div class="row"><button class="btn sm" onClick={() => setOpen(false)}>닫기</button><span class="grow" /><button class="btn sm pri" disabled={!m.trim()} onClick={() => { onSend(m.trim(), where); setM(''); setOpen(false) }}>보내기</button></div>
+    </div>}
+  </div>
+}
+function HelpRow({ req, onJump, onReply }: { req: Help; onJump: () => void; onReply: (m: string) => void }) {
+  const h0 = req
+  const [m, setM] = useState('')
+  return <div class="next help"><div class="grow" style={{ minWidth: '260px' }}><b>도움 요청 · {h0.from}</b> <span class="mute sm">{new Date(h0.at).toLocaleString('ko-KR')}</span><br />{h0.message}
+      {h0.where && <Fragment><br /><button class="linkb" onClick={onJump}>보던 곳: {h0.where}</button></Fragment>}</div>
+    <textarea rows={2} value={m} placeholder="답변을 적어 주세요" onInput={e => setM((e.target as HTMLTextAreaElement).value)} />
+    <button class="btn sm pri" disabled={!m.trim()} onClick={() => onReply(m.trim())}>답하고 닫기</button></div>
+}
+
 /* ---------- 원고 화면 ---------- */
 function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => void; onReload: () => void }) {
   const host = useRef<HTMLDivElement>(null)
@@ -160,6 +199,28 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
   const [submitted, setSubmitted] = useState(data.submitted || null)
   const [ask, setAsk] = useState(false)
   const [editor, setEditor] = useState(false)
+  const me: Me = data.me || { name: '', role: 'author' }
+  const [collab, setCollab] = useState<Collab>(data.collab || { holder: 'author', name: '', since: '', help: [] })
+  const [sync, setSync] = useState<SyncState>('local')
+  const canEdit = collab.holder === me.role
+  const other = me.role === 'author' ? '편집자' : '저자'
+  const savedRef = useRef(saved); savedRef.current = saved
+  // 주기적으로 주고받기. 상대가 올린 내용이 들어오면 다시 연다(고치는 중이 아닐 때).
+  useEffect(() => {
+    let alive = true
+    const tick = () => api.sync(data.dir).then(r => { if (!alive) return; setSync(r.sync); setCollab(r.collab); if (r.changed && savedRef.current === 'ok') onReload() }).catch(() => {})
+    tick(); const t = setInterval(tick, 30000); const off = api.onSync(e => { if (e.dir === data.dir) setSync(e.sync) })
+    return () => { alive = false; clearInterval(t); off() }
+  }, [data])
+  useEffect(() => { if (view.current) setReadOnly(view.current, !canEdit) }, [canEdit, data])
+  // 편집자: 새 도움 요청이 오면 알림
+  const seenHelp = useRef<Set<string>>(new Set(collab.help.map(h => h.id)))
+  useEffect(() => { for (const h of collab.help) if (!seenHelp.current.has(h.id)) { seenHelp.current.add(h.id); if (me.role === 'editor' && h.status === 'open') try { new Notification('도움 요청 · ' + data.title, { body: h.from + ': ' + h.message }) } catch { /* 무시 */ } } }, [collab])
+  const act = async (p: Promise<{ collab?: Collab; error?: string }>) => { const r = await p; if (r.collab) setCollab(r.collab); if (r.error) setMsg(r.error) }
+  const openHelp = collab.help.filter(h => h.status === 'open')
+  const [ackd, setAckd] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('sw-help-ack') || '[]') } catch { return [] } })
+  const answers = collab.help.filter(h => h.status === 'answered' && h.from === me.name && !ackd.includes(h.id))
+  const ack = (id: string) => { const n = [...ackd, id]; setAckd(n); try { localStorage.setItem('sw-help-ack', JSON.stringify(n)) } catch { /* 무시 */ } }
   const hist = useRef<any>(null)
   const [work, setWork] = useState<{ steps: string[]; lines: string[] } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -181,6 +242,7 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
       onScroll: setTopPos,
     })
     view.current = v
+    setReadOnly(v, !canEdit)
     return () => v.destroy()
   }, [data])
 
@@ -213,7 +275,7 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
   const countBy = (line: number, next: number) => placed.filter(a => { const v = view.current; if (!v) return false; const l = v.state.doc.lineAt(pos.get(a.id)!).number; return l >= line && l < next && !done.has(a.id) }).length
   const toggle = (id: string) => setStages(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
   // 이력(저장 지점)은 사용자가 신경 쓰지 않게 자동으로: 고친 뒤 잠시 쉬면, 그리고 원고를 닫을 때 기록한다
-  const record = useCallback(async () => { clearTimeout(hist.current); const e = await api.commit(data.dir, 'user-edit: 저자 검토·수정 (자동 기록)'); if (e) setMsg(e) }, [data])
+  const record = useCallback(async () => { clearTimeout(hist.current); const e = await api.commit(data.dir, `user-edit: ${ROLE[me.role]} 검토·수정 (자동 기록)`); if (e) setMsg(e) }, [data])
   const first = useRef(true)
   useEffect(() => { if (first.current) { first.current = false; return } clearTimeout(hist.current); hist.current = setTimeout(record, 45000); return () => clearTimeout(hist.current) }, [text, dec])
   const back = async () => { clearTimeout(timer.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text); await record(); onBack() }
@@ -251,11 +313,18 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
       <div class="prog"><span>꼭 고르실 것 {needDone} / {need.length}</span><div class="bar"><i style={{ width: (need.length ? needDone / need.length * 100 : 0) + '%' }} /></div></div>
       <span class="grow" />
       <span class={'save ' + saved}>{saved === 'ok' ? '저장됨' : saved === 'saving' ? '저장 중…' : '고치는 중'}</span>
+      {sync !== 'local' && <span class={'syncc s-' + sync} title="상대와 주고받는 상태">{({ ok: '함께 보는 중', ahead: '올리는 중…', offline: '연결 안 됨 · 나중에 올림', conflict: '겹침 · 편집자 확인 필요', busy: '함께 보는 중' } as any)[sync]}</span>}
+      {me.role === 'author' && api.electron && <HelpButton where={heads[curHead]?.text || ''} waiting={openHelp.some(h => h.from === me.name)} onSend={(m, w) => act(api.help(data.dir, m, w))} />}
       <PdfMenu dir={data.dir} flush={async () => { clearTimeout(timer.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text); setSaved('ok') }} onDone={m => { setMsg(m); setTimeout(() => setMsg(''), 8000) }} />
       <LookMenu onChange={() => view.current?.requestMeasure()} />
       {editor && <button class="btn sm" onClick={run} title="편집자용: 스킬 실행기 점검">상태 점검</button>}
     </header>
-    <div class="next" key="next">
+    {!canEdit && <div class="next lock" key="lock"><span><b>지금은 {other}{collab.name ? '(' + collab.name + ')' : ''}가 작업 중입니다.</b> 읽기만 할 수 있습니다. 끝나면 자동으로 다시 열립니다.</span><span class="grow" />
+      <button class="btn sm" onClick={() => act(api.take(data.dir))}>{me.role === 'editor' ? '이어받기' : '다시 가져오기'}</button></div>}
+    {canEdit && me.role === 'editor' && <div class="next lock" key="lock2"><span><b>편집자가 이어받아 작업 중입니다.</b> 저자는 읽기만 할 수 있습니다.</span><span class="grow" /><button class="btn sm pri" onClick={async () => { await record(); act(api.give(data.dir)) }}>저자에게 돌려주기</button></div>}
+    {me.role === 'editor' && openHelp.map(q => <HelpRow key={q.id} req={q} onJump={() => { const x = heads.find(y => y.text === q.where); if (x && view.current) jumpToLine(view.current, x.line) }} onReply={m => act(api.reply(data.dir, q.id, m))} />)}
+    {answers.map(q => <div class="next ans" key={'a' + q.id}><span><b>{q.replyBy || '편집자'}의 답변:</b> {q.reply}<br /><span class="mute sm">내 질문: {q.message}</span></span><span class="grow" /><button class="btn sm" onClick={() => ack(q.id)}>확인</button></div>)}
+    <div class="next" key="next" hidden={!canEdit}>
       {submitted ? <Fragment><span class="ok">✓</span><span><b>{new Date(submitted.at).toLocaleDateString('ko-KR')}에 검토를 마치셨습니다.</b> 더 고치거나 고르셔도 됩니다. 준비되시면 "다음 편집본 만들기"를 눌러 주세요.</span></Fragment>
         : left > 0 ? <span><b>지금 하실 일:</b> 오른쪽의 "꼭 확인" 항목 {left}건을 골라 주세요. 원고는 어디든 눌러서 바로 고치실 수 있습니다.</span>
         : <span><b>꼭 고르실 것을 모두 고르셨습니다.</b> 더 보실 것이 없으면 "검토 마치기"를 눌러 주세요.</span>}
@@ -281,8 +350,8 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
             <label><input type="checkbox" checked={onlyTodo} onChange={e => setOnlyTodo((e.target as HTMLInputElement).checked)} /> 남은 것만</label><span class="grow" /><span class="mute sm">{sorted.length}건</span></div>
         </div>
         <div class="cards" onMouseEnter={() => { sideHover.current = true }} onMouseLeave={() => { sideHover.current = false }}>
-          {!!loose.length && <Fragment><div class="sec">원고 전체에 대한 질문 · 위치 없는 항목</div>{loose.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={false} onPick={() => setSel(a.id)} onSave={(c, t) => save(a, c, t)} />)}<div class="sec">원고 순서대로</div></Fragment>}
-          {placed.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={a.id === hereId} onPick={() => pick(a)} onSave={(c, t) => save(a, c, t)} />)}
+          {!!loose.length && <Fragment><div class="sec">원고 전체에 대한 질문 · 위치 없는 항목</div>{loose.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={false} ro={!canEdit} onPick={() => setSel(a.id)} onSave={(c, t) => save(a, c, t)} />)}<div class="sec">원고 순서대로</div></Fragment>}
+          {placed.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={a.id === hereId} ro={!canEdit} onPick={() => pick(a)} onSave={(c, t) => save(a, c, t)} />)}
           {!sorted.length && <p class="mute pad">이 조건에 맞는 항목이 없습니다.</p>}
         </div>
       </aside>
@@ -297,7 +366,7 @@ function App() {
   const [data, setData] = useState<MsData | null>(null)
   const [err, setErr] = useState('')
   const [n, setN] = useState(0)
-  const open = (dir: string) => api.open(dir).then(d => { setData(d); setN(x => x + 1) }).catch(e => setErr('원고를 열지 못했습니다: ' + (e?.message || e)))
+  const open = (dir: string) => api.sync(dir).catch(() => null).then(() => api.open(dir)).then(d => { setData(d); setN(x => x + 1) }).catch(e => setErr('원고를 열지 못했습니다: ' + (e?.message || e)))
   if (data) return <Manuscript key={n} data={data} onBack={() => setData(null)} onReload={() => open(data.dir)} />
   return <Fragment>{err && <div class="banner">{err}</div>}<Home onOpen={open} /></Fragment>
 }
