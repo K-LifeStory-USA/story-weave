@@ -19,6 +19,8 @@ export type Api = {
   info(): Promise<{ editor: boolean }>
   asset(dir: string, rel: string): Promise<string>
   run(dir: string, prompt: string, onLog: (line: string) => void): Promise<void>
+  pdfSizes(): Promise<{ id: string; label: string }[]>
+  exportPdf(dir: string, opts: { size: string; font: string; marks: boolean }): Promise<string>
   nextStatus(dir: string): Promise<NextStatus>
   nextStart(dir: string, on: (e: NextEvent) => void): Promise<{ ok: boolean; error?: string }>
   nextStop(dir: string): Promise<void>
@@ -40,6 +42,8 @@ const electronApi: Api = {
   info: () => sw.invoke('info'),
   asset: (dir, rel) => sw.invoke('asset', dir, rel),
   run: async (dir, prompt, onLog) => { const off = sw.on('runLog', onLog); try { await sw.invoke('run', dir, prompt) } finally { off() } },
+  pdfSizes: () => sw.invoke('pdfSizes'),
+  exportPdf: (dir, o) => sw.invoke('exportPdf', dir, o),
   nextStatus: dir => sw.invoke('nextStatus', dir),
   nextStart: async (dir, on) => { const off = sw.on('nextLog', on); try { return await sw.invoke('nextStart', dir) } finally { off() } },
   nextStop: dir => sw.invoke('nextStop', dir),
@@ -65,6 +69,7 @@ const webApi: Api = {
   info: async () => ({ editor: false }),
   asset: async (_d, rel) => '/ms/' + rel,
   run: async (_d, _p, onLog) => { onLog('앱(Electron)에서만 실행됩니다.') },
+  pdfSizes: async () => [], exportPdf: async () => '',
   nextStatus: async () => ({ state: 'none' }),
   nextStart: async () => ({ ok: false, error: '앱에서만 실행됩니다.' }),
   nextStop: async () => {}, nextAccept: async () => '', nextDiscard: async () => '',

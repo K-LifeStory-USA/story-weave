@@ -1,5 +1,6 @@
 // StoryWeave — Electron 메인 프로세스: 원고 폴더 읽기·쓰기, Git 저장 지점, 스킬 실행
-const { app, BrowserWindow, ipcMain, dialog } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron')
+const pdf = require('./pdf.cjs')
 const fs = require('node:fs'), path = require('node:path')
 const { execFile } = require('node:child_process')
 const { runAgent } = require('./agent.cjs')
@@ -88,6 +89,19 @@ const H = {
     guard(dir)
     const r = await runAgent({ cwd: dir, prompt, plugin: pluginPath(), mode: 'read' }, ev => { if (ev.line) e.sender.send('sw:runLog', ev.line) })
     if (r.error) e.sender.send('sw:runLog', r.error)
+  },
+  pdfSizes: () => Object.entries(pdf.SIZES).map(([id, s]) => ({ id, label: s.label })),
+  async exportPdf(dir, opts) {
+    guard(dir)
+    const m = readJson(path.join(dir, 'manifest.json'), {}), s = readJson(path.join(dir, 'portal', 'state.json'), {})
+    const title = m.title || path.basename(dir), label = [(s.round && s.round.label) ? s.round.label + ' 편집본' : '', new Date().toLocaleDateString('ko-KR')].filter(Boolean).join(' · ')
+    const size = pdf.SIZES[opts.size] ? opts.size : 'a4'
+    const name = `${title} - ${(s.round && s.round.label) || '원고'} (${pdf.SIZES[size].label.split(' ')[0]}).pdf`.replace(/[\\/:*?"<>|]/g, '_')
+    const r = process.env.SW_PDF_OUT ? { filePath: process.env.SW_PDF_OUT } : await dialog.showSaveDialog({ title: 'PDF로 저장', defaultPath: path.join(pdf.docsDir(), name), filters: [{ name: 'PDF', extensions: ['pdf'] }] })
+    if (r.canceled || !r.filePath) return ''
+    await pdf.exportPdf(dir, { size, font: opts.font, marks: !!opts.marks, title, author: m.author || '', label }, r.filePath)
+    if (!process.env.SW_PDF_OUT) shell.showItemInFolder(r.filePath)
+    return r.filePath
   },
   nextStatus: dir => next.status(guard(dir)),
   nextStart: (dir, e) => next.start(guard(dir), ev => e.sender.send('sw:nextLog', ev)),

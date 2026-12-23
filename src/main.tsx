@@ -44,6 +44,30 @@ function LookMenu({ onChange }: { onChange: () => void }) {
   </div>
 }
 
+/* ---------- PDF로 저장 ---------- */
+function PdfMenu({ dir, flush, onDone }: { dir: string; flush: () => Promise<void>; onDone: (msg: string) => void }) {
+  const [open, setOpen] = useState(false); const [sizes, setSizes] = useState<{ id: string; label: string }[]>([])
+  const [size, setSize] = useState(() => { try { return localStorage.getItem('sw-pdf-size') || 'a4' } catch { return 'a4' } })
+  const [marks, setMarks] = useState(true); const [busy, setBusy] = useState(false)
+  useEffect(() => { if (open && !sizes.length) api.pdfSizes().then(setSizes) }, [open])
+  const go = async () => {
+    setBusy(true); try { localStorage.setItem('sw-pdf-size', size) } catch { /* 무시 */ }
+    try { await flush(); const p = await api.exportPdf(dir, { size, font: loadLook().font, marks }); if (p) { onDone('PDF로 저장했습니다: ' + p); setOpen(false) } }
+    catch (e: any) { onDone('PDF를 만들지 못했습니다: ' + (e?.message || e)) }
+    setBusy(false)
+  }
+  if (!api.electron) return null
+  return <div class="look">
+    <button class="btn sm" aria-expanded={open} onClick={() => setOpen(!open)}>PDF로 저장</button>
+    {open && <div class="pop" role="dialog" aria-label="PDF로 저장">
+      <b>종이 크기</b>{sizes.map(s => <button class={'opt sm2' + (size === s.id ? ' on' : '')} onClick={() => setSize(s.id)}>{s.label}</button>)}
+      <label class="row" style={{ fontSize: '13px' }}><input type="checkbox" checked={marks} onChange={e => setMarks((e.target as HTMLInputElement).checked)} /> 옮겨 온 부분·편집 초안 표시 넣기</label>
+      <span class="mute sm">지금 원고 전체를 책 모양으로 만듭니다. 글꼴은 "가 글꼴"에서 고른 것을 씁니다.</span>
+      <div class="row"><button class="btn sm" onClick={() => setOpen(false)}>닫기</button><span class="grow" /><button class="btn sm pri" disabled={busy} onClick={go}>{busy ? '만드는 중…' : '저장'}</button></div>
+    </div>}
+  </div>
+}
+
 /* ---------- 첫 화면: 원고 목록 ---------- */
 function Home({ onOpen }: { onOpen: (dir: string) => void }) {
   const [list, setList] = useState<MsInfo[] | null>(null)
@@ -227,6 +251,7 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
       <div class="prog"><span>꼭 고르실 것 {needDone} / {need.length}</span><div class="bar"><i style={{ width: (need.length ? needDone / need.length * 100 : 0) + '%' }} /></div></div>
       <span class="grow" />
       <span class={'save ' + saved}>{saved === 'ok' ? '저장됨' : saved === 'saving' ? '저장 중…' : '고치는 중'}</span>
+      <PdfMenu dir={data.dir} flush={async () => { clearTimeout(timer.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text); setSaved('ok') }} onDone={m => { setMsg(m); setTimeout(() => setMsg(''), 8000) }} />
       <LookMenu onChange={() => view.current?.requestMeasure()} />
       {editor && <button class="btn sm" onClick={run} title="편집자용: 스킬 실행기 점검">상태 점검</button>}
     </header>

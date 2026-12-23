@@ -149,3 +149,5 @@ button{cursor:pointer}
 .cm-line.img-hide{font-size:0;line-height:0;height:0;padding:0}
 .fnw{font:600 .62em var(--ui);color:var(--acc);cursor:help;padding:0 1px}
 .ital{font-style:italic}
+
+.pop .opt.sm2{font-size:14px;padding:6px 10px}
