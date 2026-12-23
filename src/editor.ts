@@ -133,17 +133,23 @@ function preview(state: EditorState, resolve: (rel: string) => Promise<string>):
     else if (/^\*(그림|표)[^*]*\*\s*$/.test(s)) { rs.push(Decoration.line({ class: 'cap' }).range(ln.from)); if (!on) { rs.push(Decoration.replace({}).range(ln.from, ln.from + 1)); const e = ln.from + s.replace(/\s+$/, '').length; rs.push(Decoration.replace({}).range(e - 1, e)) } continue }
     else if (/^(---|\* \* \*)\s*$/.test(s)) rs.push(Decoration.line({ class: 'hr' }).range(ln.from))
     // 글자 강조·각주 표시
-    // 굵게는 CommonMark처럼: 여는 ** 뒤와 닫는 ** 앞에 공백이 없어야 하고, 안에 **가 없어야 한다. 짝이 안 맞는 **는 그대로 보인다(원고를 고쳐야 할 곳)
-    const re = /\*\*(?=\S)((?:(?!\*\*).)+?)(?<=\S)\*\*|<b>(.+?)<\/b>|\[\^(\w+)\](?!:)|\\(?=[\[\]])|(?<![*\w])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![*\w])/g
+    // 굵게는 CommonMark처럼: 여는 ** 뒤와 닫는 ** 앞에 공백이 없어야 하고, 안에 **가 없어야 한다. 짝이 안 맞는 **는 그대로 보인다(sw-format이 고칠 곳)
+    const re = /\*\*(?=\S)((?:(?!\*\*).)+?)(?<=\S)\*\*|<b>(.+?)<\/b>|(?<![*\w\\])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![*\w])/g
     while ((m = re.exec(s))) {
       const a = ln.from + m.index, b = a + m[0].length
-      if (m[0].startsWith('[^')) { if (on) rs.push(Decoration.mark({ class: 'fn' }).range(a, b)); else rs.push(Decoration.replace({ widget: new Fn(m[3], notes.get(m[3]) || '') }).range(a, b)); continue }
-      if (m[4] !== undefined) { if (/^[-*]\s/.test(s) && m.index === 0) continue; rs.push(Decoration.mark({ class: 'ital' }).range(a + 1, b - 1)); if (!on) { rs.push(Decoration.replace({}).range(a, a + 1)); rs.push(Decoration.replace({}).range(b - 1, b)) } continue }
-      if (m[0] === '\\') { if (!on) rs.push(Decoration.replace({}).range(a, b)); continue }
+      if (m[3] !== undefined) { if (/^[-*]\s/.test(s) && m.index === 0) continue; rs.push(Decoration.mark({ class: 'ital' }).range(a + 1, b - 1)); if (!on) { rs.push(Decoration.replace({}).range(a, a + 1)); rs.push(Decoration.replace({}).range(b - 1, b)) } continue }
       const open = m[0].startsWith('**') ? 2 : 3, close = m[0].startsWith('**') ? 2 : 4
       rs.push(Decoration.mark({ class: 'bold' }).range(a + open, b - close))
       if (!on) { rs.push(Decoration.replace({}).range(a, a + open)); rs.push(Decoration.replace({}).range(b - close, b)) }
     }
+    // 각주 표시 → 번호 (굵은 글씨 안에 있어도)
+    const fr = /\[\^(\w+)\](?!:)/g
+    while ((m = fr.exec(s))) {
+      const a = ln.from + m.index, b = a + m[0].length
+      if (on) rs.push(Decoration.mark({ class: 'fn' }).range(a, b)); else rs.push(Decoration.replace({ widget: new Fn(m[1], notes.get(m[1]) || '') }).range(a, b))
+    }
+    // Markdown 이스케이프(\[ \] \& \- …)의 역슬래시는 숨긴다
+    if (!on) { const er = /\\(?=[!-\/:-@\[-`{-~])/g; while ((m = er.exec(s))) rs.push(Decoration.replace({}).range(ln.from + m.index, ln.from + m.index + 1)) }
   }
   return Decoration.set(rs, true)
 }
