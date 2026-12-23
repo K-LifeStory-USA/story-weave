@@ -1,9 +1,9 @@
 import { h, render, Fragment } from 'preact'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'preact/hooks'
 import type { EditorView } from '@codemirror/view'
-import { api, MsData, MsInfo, Draft, Hunk, Me, Collab, SyncState, Help, Trouble } from './api'
+import { api, MsData, MsInfo, Draft, Hunk, Me, Collab, SyncState, Help, Trouble, Past, PastHunk, PrintCard } from './api'
 import { Ann, Decision, STAGES, buildAnns, decided, outline, locate } from './model'
-import { createEditor, setAnns, annPositions, jumpTo, jumpToLine, setReadOnly } from './editor'
+import { createEditor, setAnns, annPositions, jumpTo, jumpToLine, setReadOnly, restoreLines, replaceAll } from './editor'
 import './styles.css'
 import '@fontsource/noto-serif-kr/400.css'
 import '@fontsource/noto-serif-kr/700.css'
@@ -45,14 +45,14 @@ function LookMenu({ onChange }: { onChange: () => void }) {
 }
 
 /* ---------- PDF로 저장 ---------- */
-function PdfMenu({ dir, flush, onDone }: { dir: string; flush: () => Promise<void>; onDone: (msg: string) => void }) {
+function PdfMenu({ dir, flush, onDone, cards }: { dir: string; flush: () => Promise<void>; onDone: (msg: string) => void; cards: () => PrintCard[] }) {
   const [open, setOpen] = useState(false); const [sizes, setSizes] = useState<{ id: string; label: string }[]>([])
   const [size, setSize] = useState(() => { try { return localStorage.getItem('sw-pdf-size') || 'a4' } catch { return 'a4' } })
-  const [marks, setMarks] = useState(true); const [busy, setBusy] = useState(false)
+  const [marks, setMarks] = useState(true); const [busy, setBusy] = useState(false); const [rev, setRev] = useState(false)
   useEffect(() => { if (open && !sizes.length) api.pdfSizes().then(setSizes) }, [open])
   const go = async () => {
     setBusy(true); try { localStorage.setItem('sw-pdf-size', size) } catch { /* 무시 */ }
-    try { await flush(); const p = await api.exportPdf(dir, { size, font: loadLook().font, marks }); if (p) { onDone('PDF로 저장했습니다: ' + p); setOpen(false) } }
+    try { await flush(); const p = await api.exportPdf(dir, { size, font: loadLook().font, marks: marks || rev, review: rev ? cards() : undefined }); if (p) { onDone('PDF로 저장했습니다: ' + p); setOpen(false) } }
     catch (e: any) { onDone('PDF를 만들지 못했습니다: ' + (e?.message || e)) }
     setBusy(false)
   }
@@ -62,6 +62,8 @@ function PdfMenu({ dir, flush, onDone }: { dir: string; flush: () => Promise<voi
     {open && <div class="pop" role="dialog" aria-label="PDF로 저장">
       <b>종이 크기</b>{sizes.map(s => <button class={'opt sm2' + (size === s.id ? ' on' : '')} onClick={() => setSize(s.id)}>{s.label}</button>)}
       <label class="row" style={{ fontSize: '13px' }}><input type="checkbox" checked={marks} onChange={e => setMarks((e.target as HTMLInputElement).checked)} /> 옮겨 온 부분·편집 초안 표시 넣기</label>
+      <label class="row" style={{ fontSize: '13px' }}><input type="checkbox" checked={rev} onChange={e => setRev((e.target as HTMLInputElement).checked)} /> 검토 목록 넣기 (종이로 검토하실 때)</label>
+      {rev && <span class="mute sm">오른쪽에 지금 보이는 항목 {open ? cards().length : 0}건을 앞에 싣고, 본문의 같은 자리에 같은 번호를 찍습니다.</span>}
       <span class="mute sm">지금 원고 전체를 책 모양으로 만듭니다. 글꼴은 "가 글꼴"에서 고른 것을 씁니다.</span>
       <div class="row"><button class="btn sm" onClick={() => setOpen(false)}>닫기</button><span class="grow" /><button class="btn sm pri" disabled={busy} onClick={go}>{busy ? '만드는 중…' : '저장'}</button></div>
     </div>}
@@ -146,7 +148,7 @@ function Review({ d, busy, onAccept, onDiscard }: { d: Draft; busy: boolean; onA
   const [sure, setSure] = useState(false)
   return <div class="sheet" key="review" role="dialog" aria-label="새 편집본 확인"><div class="sheetin wide">
     <h2>{d.kind === 'final' ? '마무리할 원고가 준비됐습니다' : '새 편집본이 준비됐습니다'}</h2>
-    {d.summary && <div class="sum">{d.summary}</div>}
+    {d.summary && <div class="sum"><Rich text={d.summary} /></div>}
     <b class="sec">원고에서 바뀐 곳 {d.total}곳</b>
     {!d.total && <p class="mute">{d.kind === 'final' ? '마지막 점검에서 고친 곳은 없습니다.' : '원고 본문은 바뀌지 않았습니다. 다음에 확인하실 항목만 새로 준비했습니다.'}</p>}
     {d.kind === 'final' && <p class="mute">편집 표시(편집 초안·옮겨 옴) {d.marks || 0}곳은 글은 그대로 두고 표시만 지웁니다.</p>}
@@ -156,6 +158,43 @@ function Review({ d, busy, onAccept, onDiscard }: { d: Draft; busy: boolean; onA
       {sure ? <Fragment><span class="warn">정말 버릴까요?</span><button class="btn sm" disabled={busy} onClick={() => setSure(false)}>아니요</button><button class="btn sm no on" disabled={busy} onClick={onDiscard}>버리기</button></Fragment>
         : <button class="btn" disabled={busy} onClick={() => setSure(true)}>버리고 원래대로</button>}
       <button class="btn pri" disabled={busy} onClick={onAccept}>{d.kind === 'final' ? '이 원고로 마무리' : '이 편집본으로 진행'}</button>
+    </div>
+  </div></div>
+}
+
+/* ---------- 이전 상태(되돌리기) ---------- */
+const when = (s: string) => new Date(s).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+function Rich({ text }: { text: string }) {
+  return <Fragment>{text.split('\n').map((l, i) => <Fragment>{i > 0 && <br />}{l.split('**').map((s, k) => k % 2 ? <b>{s}</b> : s)}</Fragment>)}</Fragment>
+}
+function PastMenu({ dir, onPick }: { dir: string; onPick: (p: Past) => void }) {
+  const [open, setOpen] = useState(false); const [list, setList] = useState<Past[] | null>(null)
+  useEffect(() => { if (open) api.history(dir).then(setList) }, [open])
+  return <div class="look">
+    <button class="btn sm" aria-expanded={open} onClick={() => setOpen(!open)} title="예전 원고와 견주어 보고, 지운 글을 되살립니다">이전 상태</button>
+    {open && <div class="pop past" role="dialog" aria-label="이전 상태">
+      <b>언제의 원고와 견주어 볼까요?</b>
+      <span class="mute sm">원고는 고칠 때마다 자동으로 기록됩니다. 고르시면 그때와 지금이 다른 곳을 보여 드립니다.</span>
+      <div class="plist">{list === null ? <span class="mute sm">불러오는 중…</span> : !list.length ? <span class="mute sm">아직 기록이 없습니다.</span>
+        : list.map(p => <button class="opt sm2" onClick={() => { setOpen(false); onPick(p) }}><span>{when(p.at)}</span><span class="mute">{p.what}</span></button>)}</div>
+      <div class="row"><span class="grow" /><button class="btn sm" onClick={() => setOpen(false)}>닫기</button></div>
+    </div>}
+  </div>
+}
+function PastSheet({ p, hunks, total, ro, busy, onRestore, onSee, onAll, onClose }: { p: Past; hunks: PastHunk[] | null; total: number; ro: boolean; busy: boolean; onRestore: (x: PastHunk) => void; onSee: (x: PastHunk) => void; onAll: () => void; onClose: () => void }) {
+  const [sure, setSure] = useState(false)
+  return <div class="sheet" key="past" role="dialog" aria-label="이전 상태와 견주기"><div class="sheetin wide">
+    <h2>{when(p.at)}의 원고와 지금</h2>
+    <p class="mute">{p.what} 때의 기록입니다. 위가 그때, 아래가 지금입니다. "그때 글로"를 누르면 그 부분만 그때의 글로 돌아갑니다. 되살린 것도 기록되므로 다시 되돌릴 수 있습니다.</p>
+    <b class="sec">{hunks === null ? '견주는 중…' : `다른 곳 ${total}곳`}</b>
+    {hunks && !total && <p class="mute">그때와 지금의 원고가 같습니다.</p>}
+    <div class="dlist">{(hunks || []).map(x => <div class="pastrow"><DiffPair hunk={x} />
+      <div class="row"><button class="btn sm" onClick={() => onSee(x)}>원고에서 보기</button><span class="grow" />{!ro && <button class="btn sm ed" disabled={busy} onClick={() => onRestore(x)}>{x.before.length ? '그때 글로' : '지금 추가된 글 빼기'}</button>}</div></div>)}
+      {hunks && total > hunks.length && <p class="mute">… 외 {total - hunks.length}곳. 앞의 것을 되살리면 이어서 보입니다.</p>}</div>
+    <div class="row foot">
+      {!ro && !!total && (sure ? <Fragment><span class="warn">원고 전체가 {when(p.at)}의 글로 바뀝니다. 그 뒤에 고친 것은 모두 없어집니다. 계속할까요?</span><button class="btn sm" onClick={() => setSure(false)}>아니요</button><button class="btn sm no on" disabled={busy} onClick={onAll}>전체 되돌리기</button></Fragment>
+        : <button class="btn" onClick={() => setSure(true)}>전체를 그때로</button>)}
+      <span class="grow" /><button class="btn pri" onClick={onClose}>닫기</button>
     </div>
   </div></div>
 }
@@ -301,6 +340,24 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
       setMsg(/No handler registered/.test(String(e?.message)) ? '앱이 새 버전으로 바뀌었습니다. 앱을 완전히 끄고 다시 켜 주세요.' : '만들지 못했습니다: ' + (e?.message || e))
     }
   }
+  // 이전 상태와 견주기 · 되살리기
+  const [past, setPast] = useState<{ p: Past; hunks: PastHunk[] | null; total: number } | null>(null)
+  const flushNow = async () => { clearTimeout(timer.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text); setSaved('ok') }
+  const loadPast = async (p: Past) => { await flushNow(); const r = await api.historyDiff(data.dir, p.sha); setPast({ p, hunks: r.hunks, total: r.total }) }
+  const openPast = (p: Past) => { setPast({ p, hunks: null, total: 0 }); loadPast(p) }
+  const restore = async (x: PastHunk) => { if (!view.current || !past) return; setBusy(true); restoreLines(view.current, x.start, x.count, x.before); await loadPast(past.p); setBusy(false) }
+  const restoreAll = async () => { if (!view.current || !past) return; setBusy(true); const t = await api.historyText(data.dir, past.p.sha); if (t != null) { replaceAll(view.current, t); await flushNow() } setBusy(false); setPast(null) }
+  const seePast = (x: PastHunk) => { if (view.current) jumpToLine(view.current, Math.max(1, x.start)); setPast(null) }
+  // 종이 검토용: 지금 보이는 카드에 번호·자리(장·절)를 붙인다
+  const printCards = (): PrintCard[] => {
+    const v = view.current
+    return [...loose, ...placed].map((a, i) => {
+      const p = pos.get(a.id), line = v && p != null ? v.state.doc.lineAt(Math.min(p, v.state.doc.length)).number : null
+      let where = ''; if (line != null) for (const x of heads) { if (x.line > line) break; if (x.level <= 3) where = x.text }
+      const d = dec[a.id], chosen = a.opts.find(o => o.v === d?.choice)?.label
+      return { n: i + 1, line, where, tag: a.tag, need: !!a.need, title: a.title, before: a.before, after: a.after, body: a.body, ask: a.ask, opts: a.opts.map(o => o.label), chosen, text: d?.text || '', write: !!a.textOn }
+    })
+  }
   const accept = async () => { setBusy(true); const e = await api.nextAccept(data.dir); setBusy(false); if (e) { setMsg(e); return } setDraft(null); onReload() }
   const discard = async () => { setBusy(true); await api.nextDiscard(data.dir); setBusy(false); setDraft(null) }
   const finish = async () => {
@@ -320,7 +377,8 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
       <span class={'save ' + saved}>{saved === 'ok' ? '저장됨' : saved === 'saving' ? '저장 중…' : '고치는 중'}</span>
       {sync !== 'local' && <span class={'syncc s-' + sync} title="상대와 주고받는 상태">{({ ok: '함께 보는 중', ahead: '올리는 중…', offline: '연결 안 됨 · 나중에 올림', conflict: '겹침 · 편집자 확인 필요', busy: '함께 보는 중' } as any)[sync]}</span>}
       {me.role === 'author' && api.electron && <HelpButton where={heads[curHead]?.text || ''} waiting={openHelp.some(h => h.from === me.name)} onSend={(m, w) => act(api.help(data.dir, m, w))} />}
-      <PdfMenu dir={data.dir} flush={async () => { clearTimeout(timer.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text); setSaved('ok') }} onDone={m => { setMsg(m); setTimeout(() => setMsg(''), 8000) }} />
+      <PdfMenu dir={data.dir} flush={async () => { clearTimeout(timer.current); await api.saveText(data.dir, view.current ? view.current.state.doc.toString() : text); setSaved('ok') }} onDone={m => { setMsg(m); setTimeout(() => setMsg(''), 8000) }} cards={printCards} />
+      {api.electron && <PastMenu dir={data.dir} onPick={openPast} />}
       <LookMenu onChange={() => view.current?.requestMeasure()} />
       {editor && <button class="btn sm" onClick={run} title="편집자용: 스킬 실행기 점검">상태 점검</button>}
     </header>
@@ -332,7 +390,7 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
     {trouble && <div class="next trb" key="trb" role="alert"><span><b>잠시 막혔습니다.</b> {trouble.text}</span><span class="grow" />
       {me.role === 'author' && api.electron && <button class="btn sm pri" onClick={async () => { await act(api.help(data.dir, '[앱에서 막힘] ' + trouble.text + '\n\n— 기술 정보(편집자용) —\n' + trouble.detail + (trouble.log ? '\n' + trouble.log : ''), heads[curHead]?.text || '')); setTrouble(null); setMsg('편집자에게 알렸습니다. 답이 오면 이 화면 위에 나타납니다.'); setTimeout(() => setMsg(''), 8000) }}>편집자에게 알리기</button>}
       <button class="btn sm" onClick={() => setTrouble(null)}>닫기</button></div>}
-    {fin && <div class="next fin" key="fin"><span class="ok">✓</span><span><b>{new Date(fin.at).toLocaleDateString('ko-KR')}에 원고를 마무리했습니다.</b> 최종 원고를 파일로 저장하실 수 있습니다. 원고는 여기서 계속 고치셔도 됩니다.{fin.summary ? <Fragment><br /><span class="mute sm">{fin.summary}</span></Fragment> : null}</span><span class="grow" />
+    {fin && <div class="next fin" key="fin"><span class="ok">✓</span><span><b>{new Date(fin.at).toLocaleDateString('ko-KR')}에 원고를 마무리했습니다.</b> 최종 원고를 파일로 저장하실 수 있습니다. 원고는 여기서 계속 고치셔도 됩니다.</span><span class="grow" />
       <button class="btn sm pri" onClick={async () => { const r = await api.exportDocx(data.dir); if (r.error) setTrouble({ kind: 'docx', text: r.error, needHelp: true, detail: r.detail || '' }); else if (r.path) { setMsg('저장했습니다: ' + r.path); setTimeout(() => setMsg(''), 8000) } }}>Word로 저장</button>
       <span class="mute sm">PDF는 위의 "PDF로 저장"</span>
       {me.role === 'editor' && canEdit && <button class="btn sm" onClick={async () => { const e = await api.reopen(data.dir); if (e) setMsg(e); else onReload() }}>다시 검토 열기</button>}</div>}
@@ -364,7 +422,9 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
           <div class="row"><label><input type="checkbox" checked={onlyNeed} onChange={e => setOnlyNeed((e.target as HTMLInputElement).checked)} /> 꼭 확인만</label>
             <label><input type="checkbox" checked={onlyTodo} onChange={e => setOnlyTodo((e.target as HTMLInputElement).checked)} /> 남은 것만</label><span class="grow" /><span class="mute sm">{sorted.length}건</span></div>
         </div>
-        {fin && <div class="findone"><b>검토가 끝났습니다</b><p>편집 표시를 지운 최종 원고입니다. 아래 항목은 지난 검토 기록입니다.</p></div>}
+        {fin && <div class="findone"><b>검토가 끝났습니다</b><p>편집 표시를 지운 최종 원고입니다.</p>{fin.summary && <p class="fs"><Rich text={fin.summary} /></p>}
+          {!!data.finalCheck && <details><summary>마지막 점검에서 직접 확인하실 것</summary><div class="fc"><Rich text={data.finalCheck.replace(/^#+\s*/gm, '').trim()} /></div></details>}
+          <p>아래 항목은 지난 검토 기록입니다.</p></div>}
         <div class="cards" onMouseEnter={() => { sideHover.current = true }} onMouseLeave={() => { sideHover.current = false }}>
           {!!loose.length && <Fragment><div class="sec">원고 전체에 대한 질문 · 위치 없는 항목</div>{loose.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={false} ro={!canEdit || !!fin} onPick={() => setSel(a.id)} onSave={(c, t) => save(a, c, t)} />)}<div class="sec">원고 순서대로</div></Fragment>}
           {placed.map(a => <Card key={a.id} a={a} d={dec[a.id]} sel={sel === a.id} here={a.id === hereId} ro={!canEdit || !!fin} onPick={() => pick(a)} onSave={(c, t) => save(a, c, t)} />)}
@@ -372,6 +432,7 @@ function Manuscript({ data, onBack, onReload }: { data: MsData; onBack: () => vo
         </div>
       </aside>
     </div>
+    {past && <PastSheet p={past.p} hunks={past.hunks} total={past.total} ro={!canEdit} busy={busy} onRestore={restore} onSee={seePast} onAll={restoreAll} onClose={() => setPast(null)} />}
     {work && <Working final={work.final} steps={work.steps} lines={work.lines} onStop={() => api.nextStop(data.dir)} />}
     {draft && !work && <Review d={draft} busy={busy} onAccept={accept} onDiscard={discard} />}
     {log && <div class="log" key="log"><div class="row"><b>상태 점검 (편집자용)</b><span class="grow" /><button class="btn sm" onClick={() => setLog(null)}>닫기</button></div><pre>{log.join('\n')}</pre></div>}

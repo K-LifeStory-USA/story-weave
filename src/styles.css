@@ -165,3 +165,8 @@ button{cursor:pointer}
 /* 막힘 안내 · 마무리 */
 .next.trb{background:var(--warnbg)}.next.fin{background:var(--okbg)}
 .findone{margin:12px 14px 0;padding:12px 14px;border-radius:10px;background:var(--okbg);font-size:14px;line-height:1.6}.findone p{margin:4px 0 0;color:var(--sub);font-size:13px}
+
+/* 이전 상태 */
+.pop.past{width:320px}.plist{display:flex;flex-direction:column;gap:2px;max-height:46vh;overflow:auto}.plist .opt{display:flex;justify-content:space-between;gap:10px;text-align:left}
+.pastrow{padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--line)}.pastrow .row{margin-top:6px}
+.findone .fs{color:var(--ink);font-size:13.5px;margin-top:8px}.findone details{margin-top:8px;font-size:13px}.findone summary{cursor:pointer;font-weight:600}.findone .fc{max-height:40vh;overflow:auto;margin-top:6px;line-height:1.65}

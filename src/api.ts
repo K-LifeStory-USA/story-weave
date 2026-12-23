@@ -6,8 +6,11 @@ export type Help = { id: string; from: string; at: string; message: string; wher
 export type Collab = { holder: 'author' | 'editor'; name: string; since: string; help: Help[] }
 export type SyncState = 'ok' | 'ahead' | 'local' | 'offline' | 'conflict' | 'busy'
 export type MsInfo = { helpOpen?: number; dir: string; title: string; author: string; round: string; missing?: boolean; sandbox?: boolean; locked?: boolean }
-export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision>; submitted?: { at: string } | null; final?: { at: string; summary?: string; marks?: number } | null; sandbox?: boolean; me?: Me; collab?: Collab }
+export type MsData = { dir: string; title: string; author: string; text: string; round: any | null; roundId: string; decisions: Record<string, Decision>; submitted?: { at: string } | null; final?: { at: string; summary?: string; marks?: number } | null; finalCheck?: string; sandbox?: boolean; me?: Me; collab?: Collab }
 export type Hunk = { before: string[]; after: string[] }
+export type Past = { sha: string; at: string; by: string; what: string }
+export type PastHunk = Hunk & { start: number; count: number }
+export type PrintCard = { n: number; line: number | null; where: string; tag: string; need: boolean; title: string; before?: string; after?: string; body?: string; ask?: string; opts: string[]; chosen?: string; text?: string; write: boolean }
 export type Trouble = { kind: string; text: string; needHelp: boolean; detail: string; log?: string }
 export type Draft = { kind?: 'next' | 'final'; marks?: number; summary: string; next: string; hunks: Hunk[]; total: number; files: string }
 export type NextStatus = { state: 'none' | 'running' | 'pending'; draft?: Draft }
@@ -32,7 +35,10 @@ export type Api = {
   asset(dir: string, rel: string): Promise<string>
   run(dir: string, prompt: string, onLog: (line: string) => void): Promise<void>
   pdfSizes(): Promise<{ id: string; label: string }[]>
-  exportPdf(dir: string, opts: { size: string; font: string; marks: boolean }): Promise<string>
+  exportPdf(dir: string, opts: { size: string; font: string; marks: boolean; review?: PrintCard[] }): Promise<string>
+  history(dir: string): Promise<Past[]>
+  historyDiff(dir: string, sha: string): Promise<{ hunks: PastHunk[]; total: number }>
+  historyText(dir: string, sha: string): Promise<string | null>
   nextStatus(dir: string): Promise<NextStatus>
   nextStart(dir: string, kind: 'next' | 'final', on: (e: NextEvent) => void): Promise<{ ok: boolean; error?: string; trouble?: Trouble }>
   reopen(dir: string): Promise<string>
@@ -63,6 +69,7 @@ const electronApi: Api = {
   run: async (dir, prompt, onLog) => { const off = sw.on('runLog', onLog); try { await sw.invoke('run', dir, prompt) } finally { off() } },
   pdfSizes: () => sw.invoke('pdfSizes'),
   exportPdf: (dir, o) => sw.invoke('exportPdf', dir, o),
+  history: dir => sw.invoke('history', dir), historyDiff: (dir, s) => sw.invoke('historyDiff', dir, s), historyText: (dir, s) => sw.invoke('historyText', dir, s),
   nextStatus: dir => sw.invoke('nextStatus', dir),
   nextStart: async (dir, kind, on) => { const off = sw.on('nextLog', on); try { return await sw.invoke('nextStart', dir, kind) } finally { off() } },
   reopen: dir => sw.invoke('reopen', dir), exportDocx: dir => sw.invoke('exportDocx', dir),
@@ -96,7 +103,7 @@ const webApi: Api = {
   pdfSizes: async () => [], exportPdf: async () => '',
   nextStatus: async () => ({ state: 'none' }),
   nextStart: async () => ({ ok: false, error: '앱에서만 실행됩니다.' }),
-  nextStop: async () => {}, nextAccept: async () => '', nextDiscard: async () => '', reopen: async () => '', exportDocx: async () => ({ path: '' }),
+  nextStop: async () => {}, nextAccept: async () => '', nextDiscard: async () => '', reopen: async () => '', exportDocx: async () => ({ path: '' }), history: async () => [], historyDiff: async () => ({ hunks: [], total: 0 }), historyText: async () => null,
 }
 
 export const api: Api = sw ? electronApi : webApi

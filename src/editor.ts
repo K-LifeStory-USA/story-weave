@@ -187,4 +187,15 @@ export function createEditor(o: EditorOpts): EditorView {
 export function jumpTo(view: EditorView, pos: number) {
   view.dispatch({ effects: EditorView.scrollIntoView(Math.min(pos, view.state.doc.length), { y: 'start', yMargin: 90 }) })
 }
+/** 지금 원고의 줄 묶음(start부터 count줄)을 예전 글(old)로 바꾼다. count가 0이면 start줄 뒤에 넣는다(start 0 = 맨 앞). */
+export function restoreLines(view: EditorView, start: number, count: number, old: string[]) {
+  const doc = view.state.doc; let from: number, to: number, insert = old.join('\n')
+  if (count > 0) {
+    from = doc.line(Math.min(start, doc.lines)).from; to = doc.line(Math.min(start + count - 1, doc.lines)).to
+    if (!old.length) { if (to < doc.length) to++; else if (from > 0) from-- }
+  } else if (start <= 0) { from = to = 0; insert += '\n' }
+  else { from = to = doc.line(Math.min(start, doc.lines)).to; insert = '\n' + insert }
+  view.dispatch({ changes: { from, to, insert }, effects: EditorView.scrollIntoView(from, { y: 'center' }) })
+}
+export function replaceAll(view: EditorView, text: string) { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }) }
 export function jumpToLine(view: EditorView, line: number) { jumpTo(view, view.state.doc.line(Math.min(line, view.state.doc.lines)).from) }

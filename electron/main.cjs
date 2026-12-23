@@ -58,7 +58,7 @@ const H = {
     const dec = readJson(path.join(dir, 'portal', 'rounds', roundId, 'decisions.local.json'), [])
     return { dir, title: m.title || path.basename(dir), author: m.author || '', sandbox: !!m.sandbox, me: me(), collab: sync.collab(dir), text: fs.readFileSync(path.join(dir, 'manuscript.md'), 'utf8'), round, roundId,
              decisions: Object.fromEntries((Array.isArray(dec) ? dec : []).map(d => [d.item, d])),
-             submitted: readJson(path.join(dir, 'portal', 'rounds', roundId, 'submitted.json')), final: readJson(path.join(dir, 'portal', 'final.json')) }
+             submitted: readJson(path.join(dir, 'portal', 'rounds', roundId, 'submitted.json')), final: readJson(path.join(dir, 'portal', 'final.json')), finalCheck: (() => { try { return fs.readFileSync(path.join(dir, 'report', 'final-check.md'), 'utf8') } catch { return '' } })() }
   },
   saveText(dir, text) { guard(dir); const p = path.join(dir, 'manuscript.md'); fs.writeFileSync(p + '.tmp', text); fs.renameSync(p + '.tmp', p) },
   saveDecisions(dir, roundId, map) {
@@ -115,12 +115,32 @@ const H = {
     const name = `${title} - ${(s.round && s.round.label) || '원고'} (${pdf.SIZES[size].label.split(' ')[0]}).pdf`.replace(/[\\/:*?"<>|]/g, '_')
     const r = process.env.SW_PDF_OUT ? { filePath: process.env.SW_PDF_OUT } : await dialog.showSaveDialog({ title: 'PDF로 저장', defaultPath: path.join(pdf.docsDir(), name), filters: [{ name: 'PDF', extensions: ['pdf'] }] })
     if (r.canceled || !r.filePath) return ''
-    await pdf.exportPdf(dir, { size, font: opts.font, marks: !!opts.marks, title, author: m.author || '', label }, r.filePath)
+    await pdf.exportPdf(dir, { size, font: opts.font, marks: !!opts.marks, review: Array.isArray(opts.review) ? opts.review.slice(0, 1500) : null, title, author: m.author || '', label }, r.filePath)
     if (!process.env.SW_PDF_OUT) shell.showItemInFolder(r.filePath)
     return r.filePath
   },
   nextStatus: dir => next.status(guard(dir)),
   nextStart: (dir, kind, e) => next.start(guard(dir), ev => e.sender.send('sw:nextLog', ev), kind === 'final' ? 'final' : 'next'),
+  // 이전 상태: 원고가 바뀐 기록 목록, 그때와 지금의 차이, 그때의 전문
+  async history(dir) {
+    guard(dir)
+    const r = await git(dir, ['log', '-n', '120', '--format=%H%x09%aI%x09%an%x09%s', '--', 'manuscript.md'])
+    const what = (s, by) => /^user-edit/.test(s) ? (/회수/.test(s) ? '검토 내용 정리' : `${by} 님이 고침`) : /^sw-final/.test(s) ? '원고 마무리 점검' : /^sw-format/.test(s) ? '형식 바로잡음' : /^sw-/.test(s) ? '편집본 반영' : /^init|^import/i.test(s) ? '처음 상태' : '기록'
+    return r.out.split('\n').filter(Boolean).map(l => { const [sha, at, by, ...s] = l.split('\t'); return { sha, at, by, what: what(s.join(' '), by) } })
+  },
+  async historyDiff(dir, sha) {
+    guard(dir); if (!/^[0-9a-f]{7,40}$/.test(sha)) return { hunks: [], total: 0 }
+    const d = await git(dir, ['diff', '-U0', '--no-color', sha, '--', 'manuscript.md'])
+    const hunks = []; let cur = null
+    for (const l of d.out.split('\n')) {
+      const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(l)
+      if (m) { cur = { before: [], after: [], start: +m[1], count: m[2] === undefined ? 1 : +m[2] }; hunks.push(cur) }
+      else if (cur && l.startsWith('-') && !l.startsWith('---')) cur.before.push(l.slice(1))
+      else if (cur && l.startsWith('+') && !l.startsWith('+++')) cur.after.push(l.slice(1))
+    }
+    return { hunks: hunks.slice(0, 200), total: hunks.length }
+  },
+  async historyText(dir, sha) { guard(dir); if (!/^[0-9a-f]{7,40}$/.test(sha)) return null; const r = await git(dir, ['show', sha + ':manuscript.md']); return r.ok ? r.out + '\n' : null },
   // 마무리를 풀고 다시 검토(편집자용)
   async reopen(dir) { guard(dir); fs.rmSync(path.join(dir, 'portal', 'final.json'), { force: true }); await git(dir, ['add', '-A', 'portal/final.json']); return H.commit(dir, 'sw-final: 마무리 풀고 다시 검토') },
   async exportDocx(dir) {
